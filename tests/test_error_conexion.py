@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import uuid4
 
 import psycopg
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -46,11 +47,16 @@ def test_ruta_y_metodo_devuelven_error_estandar():
     assert "Allow" in res.headers
 
 
-def test_excepcion_inesperada_devuelve_error_estandar(monkeypatch, firmar):
+@pytest.mark.parametrize("origen,permitido", [("http://localhost:5173", True), ("https://otro.example", False)])
+def test_excepcion_inesperada_devuelve_error_estandar(monkeypatch, firmar, origen, permitido):
     def fallo(**kwargs):
         raise RuntimeError("dato privado")
     monkeypatch.setattr(psycopg, "connect", fallo)
     cliente = TestClient(app, raise_server_exceptions=False)
-    res = cliente.get("/vecinos/me", headers=firmar(uuid4(), rol="VECINO"))
+    cabeceras = firmar(uuid4(), rol="VECINO") | {"Origin": origen}
+    res = cliente.get("/vecinos/me", headers=cabeceras)
+    assert res.headers.get("access-control-allow-origin") == (origen if permitido else None)
+    if permitido:
+        assert "Origin" in res.headers["vary"]
     assert res.status_code == 500 and res.json()["code"] == "ERROR_INTERNO"
     assert "dato privado" not in res.text

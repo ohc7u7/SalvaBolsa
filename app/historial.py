@@ -49,10 +49,15 @@ def movimientos_de_pagina(conn, vecino, ids):
         return {}, {}, {}
     filtro = (vecino, ids)
     detalles = conn.execute("""
-        SELECT d.*, pub.nombre, pub.fin_at, cat.nombre AS categoria
+        SELECT d.*, pub.nombre, pub.fin_at, cat.nombre AS categoria, r.bolsa_id,
+               r.estado AS reserva_estado, r.vence_at
         FROM salvabolsa.pedidos p JOIN salvabolsa.detalles_pedido d ON d.pedido_id=p.id
         JOIN salvabolsa.publicaciones pub ON pub.id=d.publicacion_id
         JOIN salvabolsa.categorias cat ON cat.id=pub.categoria_id
+        LEFT JOIN LATERAL (
+            SELECT bolsa_id, estado, vence_at FROM salvabolsa.reservas
+            WHERE detalle_id=d.id ORDER BY retenida_at DESC, id DESC LIMIT 1
+        ) r ON true
         WHERE p.vecino_id=%s AND p.id=ANY(%s)
         ORDER BY d.pedido_id, d.agregado_at, d.id
     """, filtro).fetchall()
@@ -62,6 +67,7 @@ def movimientos_de_pagina(conn, vecino, ids):
     """, filtro).fetchall()
     devoluciones = conn.execute("""
         SELECT p.id AS pedido_id, r.*, l.comercio_clp, l.vecino_clp, l.reembolso_pct,
+               l.total_clp AS total_liquidado, l.creada_at AS liquidado_en,
                (SELECT count(*) FROM salvabolsa.intentos_pasarela i
                 JOIN salvabolsa.operaciones_pasarela o ON o.id=i.operacion_id
                 WHERE o.reembolso_id=r.id) AS intentos

@@ -159,3 +159,34 @@ def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos):
         devolucion = reembolsos[pedido][0]
         assert (devolucion["monto_clp"], devolucion["comercio_clp"], devolucion["intentos"]) == (599,1396,0)
         assert movimientos_de_pagina(conn,otro,[pedido]) == ({},{},{})
+
+
+def test_historial_http_paginado(pedidos, firmar):
+    (titular, otro), agregar = pedidos
+    cliente = TestClient(app)
+    url = "/vecinos/me/pedidos"
+    headers = firmar(titular, rol="VECINO")
+    assert cliente.get(url, headers=headers).json() == {
+        "items": [], "meta": {"page": 0, "size": 20, "totalItems": 0, "totalPages": 0}}
+    propios = {str(agregar(titular, "CONFIRMADO", [1000, 1200, 1500])) for _ in range(5)}
+    agregar(otro, "EN_CARRITO", [4000])
+    vistos = []
+    for page, cantidad in enumerate([2, 2, 1, 0]):
+        res = cliente.get(url, params={"size": 2, "page": page}, headers=headers)
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["meta"] == {"page": page, "size": 2, "totalItems": 5, "totalPages": 3}
+        assert len(data["items"]) == cantidad
+        for pedido in data["items"]:
+            vistos.append(pedido["pedidoId"])
+            assert pedido["total"] == 3700 and len(pedido["items"]) == 3
+            assert pedido["reembolsos"] == [] and pedido["comercio"]["direccion"] == "Centro"
+            assert all(i["estadoBolsa"] == "RESERVADA" for i in pedido["items"])
+            assert "pago" not in pedido
+    assert set(vistos) == propios and len(vistos) == 5
+    res = cliente.get(url, params=[("estado","RETIRADA"),("estado","ANULADA")], headers=headers)
+    assert res.json()["meta"]["totalItems"] == 0
+    for invalido in [{"page": -1}, {"page": 2**31}, {"size": 0}, {"size": 101}, {"estado": "OTRO"}]:
+        assert cliente.get(url, params=invalido, headers=headers).status_code == 400
+    assert cliente.get(url).status_code == 401
+    assert cliente.get(url, headers=firmar(uuid4(), uuid4())).status_code == 403

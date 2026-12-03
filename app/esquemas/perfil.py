@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from .texto import sin_caracter_nulo
+
 
 class PreferenciasVecino(BaseModel):
     anticipacionRecordatorioMin: Annotated[int, Field(strict=True, ge=0)]
@@ -17,6 +19,8 @@ class PreferenciasVecino(BaseModel):
 
 
 class CambiosPerfil(BaseModel):
+    validar_texto = field_validator("nombre", "telefono", "email", "comuna", "barrio", mode="before")(sin_caracter_nulo)
+
     model_config = ConfigDict(extra="forbid")
 
     nombre: Annotated[str, Field(max_length=80)] | None = None

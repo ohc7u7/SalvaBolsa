@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
+from .texto import sin_caracter_nulo
+
 Categoria = Literal["LACTEOS", "PANADERIA_PASTELERIA", "ABARROTES", "FIAMBRERIA", "FRUTAS_VERDURAS"]
 Alergeno = Literal[
     "GLUTEN", "LECHE_LACTOSA", "HUEVO", "FRUTOS_SECOS", "MANI", "SOYA",
@@ -29,6 +31,8 @@ class DatosPlantilla(BaseModel):
 
 
 class PlantillaEntrada(DatosPlantilla):
+    validar_texto = field_validator("nombre", "descripcionContenido", mode="before")(sin_caracter_nulo)
+
     @field_validator("nombre", "descripcionContenido")
     @classmethod
     def texto_con_contenido(cls, texto):

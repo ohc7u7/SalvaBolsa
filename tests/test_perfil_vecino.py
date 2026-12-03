@@ -86,3 +86,11 @@ def test_error_revierte_todo(cuenta_vecino, firmar):
         assert cliente.get(RUTA, headers=sesion).json() == original
     assert cliente.patch(RUTA, json={"barrio": "Sur"}).status_code == 401
     assert cliente.patch(RUTA, json={"barrio": "Sur"}, headers=firmar(uuid4(), uuid4())).status_code == 403
+
+
+@pytest.mark.parametrize("campo", ["nombre", "barrio", "comuna", "telefono", "email"])
+def test_perfil_rechaza_caracter_nulo(firmar, campo):
+    res = TestClient(app).patch(RUTA, headers=firmar(uuid4(), rol="VECINO"), json={campo: "abc\x00"})
+    assert res.status_code == 400
+    assert res.json()["code"] == "VALIDACION_ESQUEMA"
+    assert res.json()["details"][0]["campo"] == campo

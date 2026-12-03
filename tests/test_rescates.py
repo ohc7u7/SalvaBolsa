@@ -221,7 +221,10 @@ def test_reserva_liberada(pedidos, firmar, estado, segundos, esperado):
         """, (segundos, pedido))
     respuesta = TestClient(app).get("/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
     assert respuesta.status_code == 200
-    assert respuesta.json()["items"][0]["items"][0]["estadoBolsa"] == esperado
+    compra = respuesta.json()["items"][0]
+    assert compra["items"][0]["estadoBolsa"] == esperado
+    if estado == "CANCELADO_REEMBOLSO":
+        assert compra["insignia"] == "Cancelado · Reembolsado"
 
 
 def test_anulado_recupera_tres_quitadas_y_excluye_vacios(pedidos, firmar):

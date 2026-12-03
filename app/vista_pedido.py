@@ -6,7 +6,7 @@ ESTADO_API = {interno: externo for externo, interno in ESTADOS.items()}
 INSIGNIAS = {
     "RESERVADA": "En carrito", "CONFIRMADA": "Pagado · Pendiente de retiro",
     "RETIRADA": "Retirado", "EXPIRADA_NO_SHOW": "No retirado",
-    "ANULADA": "Anulado", "CANCELADA_REEMBOLSADA": "Cancelado con reembolso",
+    "ANULADA": "Anulado", "CANCELADA_REEMBOLSADA": "Cancelado · Reembolsado",
 }
 
 

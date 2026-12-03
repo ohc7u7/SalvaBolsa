@@ -15,6 +15,8 @@ CATEGORIAS = {
 }
 
 
+CODIGO_POR_CATEGORIA = {nombre: codigo for codigo, nombre in CATEGORIAS.items()}
+
 CONSULTA_PLANTILLAS = """
         SELECT p.id AS "plantillaId", p.comercio_id, p.nombre, c.nombre AS categoria,
                p.contenido_posible AS "descripcionContenido", p.alergenos,
@@ -35,7 +37,7 @@ def leer(conn, plantilla_id, comercio):
 
 def convertir(fila):
     fila["alergenos"] = json.loads(fila["alergenos"])
-    fila["categoria"] = next(codigo for codigo, nombre in CATEGORIAS.items() if nombre == fila["categoria"])
+    fila["categoria"] = CODIGO_POR_CATEGORIA[fila["categoria"]]
     return PlantillaSalida.model_validate(fila)
 
 

@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi.exceptions import RequestValidationError
+from .rutas_rescates import router as rescates
 from .rutas_vecinos import router as vecinos
 from .rutas_plantillas import router as plantillas
 from .rutas_publicaciones import router as publicaciones
@@ -24,3 +25,4 @@ app.add_exception_handler(RequestValidationError, esquema_invalido)
 app.include_router(plantillas)
 app.include_router(publicaciones)
 app.include_router(vecinos)
+app.include_router(rescates)

@@ -13,15 +13,16 @@ bearer = HTTPBearer(auto_error=False)
 
 
 class ErrorAPI(Exception):
-    def __init__(self, estado, codigo, mensaje, detalles=None):
+    def __init__(self, estado, codigo, mensaje, detalles=None, encabezados=None):
         self.estado = estado
         self.codigo = codigo
         self.mensaje = mensaje
         self.detalles = detalles if detalles is not None else []
+        self.encabezados = encabezados
 
 
 def respuesta_error(request: Request, error: ErrorAPI):
-    return JSONResponse(status_code=error.estado, content={
+    return JSONResponse(status_code=error.estado, headers=error.encabezados, content={
         "code": error.codigo, "message": error.mensaje, "details": error.detalles,
         "timestamp": datetime.now(ZoneInfo("America/Santiago")).isoformat(),
     })
@@ -53,15 +54,21 @@ def sesion_verificada(token: HTTPAuthorizationCredentials | None = Depends(beare
         raise ErrorAPI(500, "ERROR_INTERNO", "La verificación de sesión no está configurada.")
     try:
         claims = jwt.decode(token.credentials, clave, algorithms=["RS256"],
-                            options={"require": ["sub", "rol", "exp"]})
+                            options={"require": ["sub", "rol", "sid", "exp"]})
         claims["sub"] = UUID(claims["sub"])
+        claims["sid"] = UUID(claims["sid"])
         if claims["rol"] == "COMERCIANTE":
             claims["cid"] = UUID(claims["cid"])
-        return claims
     except jwt.ExpiredSignatureError:
         raise ErrorAPI(401, "TOKEN_EXPIRADO", "La sesión ha expirado.") from None
     except (jwt.InvalidTokenError, KeyError, ValueError, TypeError, AttributeError):
         raise ErrorAPI(401, "CREDENCIALES_INVALIDAS", "La credencial no es válida.") from None
+    from .servicios import sesiones
+
+    identidad = sesiones.tocar_sesion(claims["sid"], claims["sub"])
+    if claims["rol"] != identidad["rol"] or claims.get("cid") != identidad["cid"]:
+        raise ErrorAPI(401, "CREDENCIALES_INVALIDAS", "La credencial no es válida.")
+    return claims
 
 
 def comercio_actual(claims: dict = Depends(sesion_verificada)) -> UUID:

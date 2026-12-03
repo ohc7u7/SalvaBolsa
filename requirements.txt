@@ -9,6 +9,10 @@ anyio==4.16.0
     #   fastapi
     #   httpx
     #   starlette
+argon2-cffi==25.1.0
+    # via -r requirements.in
+argon2-cffi-bindings==26.2.0
+    # via argon2-cffi
 attrs==26.1.0
     # via
     #   jsonschema
@@ -19,7 +23,9 @@ certifi==2026.11.20
     #   httpcore
     #   httpx
 cffi==2.1.1
-    # via cryptography
+    # via
+    #   argon2-cffi-bindings
+    #   cryptography
 click==8.5.1
     # via uvicorn
 colorama==0.4.6

@@ -22,12 +22,13 @@ configuran psycopg. El valor de referencia se almacena en pesos enteros.
 
 ## Sesión y prueba local
 
-El adaptador de esta rama acepta tokens RS256 con sub y cid de tipo UUID,
-rol COMERCIANTE y exp vigente. Configurar SALVABOLSA_JWT_PUBLIC_KEY con el
-contenido PEM de la clave pública del emisor. Las claves privadas corresponden
-al emisor. El equipo de autenticación debe confirmar el algoritmo de firma y los controles de sesión
-antes de la integración con el login real; el contrato solo prescribe JWT y
-sus claims. Para cambiar de verificador, integrar la dependencia comercio_actual.
+El adaptador exige tokens RS256 con sub, cid y sid de tipo UUID,
+rol COMERCIANTE y exp vigente. sid identifica una sesión existente, no revocada
+y vigente por inactividad; el usuario, rol y comercio deben coincidir con la base.
+Cada solicitud autenticada renueva la actividad de la sesión. Configurar
+SALVABOLSA_JWT_PUBLIC_KEY y SALVABOLSA_JWT_PRIVATE_KEY con el contenido PEM de
+las claves pública y privada del emisor. El login real está en /api/v1/auth/login;
+la renovación rota el refresh token y el cierre revoca la sesión.
 
 Desde la raíz del backend en PowerShell:
 

@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi.exceptions import RequestValidationError
 from .rutas_rescates import router as rescates
+from .rutas_auth import router as auth
 from .rutas_vecinos import router as vecinos
 from .rutas_plantillas import router as plantillas
 from .rutas_publicaciones import router as publicaciones
@@ -34,3 +35,4 @@ app.include_router(plantillas, prefix="/api/v1")
 app.include_router(publicaciones, prefix="/api/v1")
 app.include_router(vecinos, prefix="/api/v1")
 app.include_router(rescates, prefix="/api/v1")
+app.include_router(auth, prefix="/api/v1")

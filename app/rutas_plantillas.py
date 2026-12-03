@@ -79,3 +79,13 @@ def editar(plantillaId: UUID, datos: PlantillaEntrada, comercio: UUID = Depends(
         """, (CATEGORIAS[datos.categoria], datos.nombre, datos.descripcionContenido,
               json.dumps(datos.alergenos), datos.valorReferencia, plantillaId, comercio))
         return leer(conn, plantillaId, comercio)
+
+
+@router.post("/{plantillaId}/archivar", response_model=PlantillaSalida, operation_id="archivarPlantilla")
+def archivar(plantillaId: UUID, comercio: UUID = Depends(comercio_actual)):
+    with psycopg.connect(row_factory=dict_row) as conn:
+        conn.execute("""
+            UPDATE salvabolsa.plantillas_bolsa SET archivada_at=statement_timestamp()
+             WHERE id=%s AND comercio_id=%s AND archivada_at IS NULL
+        """, (plantillaId, comercio))
+        return leer(conn, plantillaId, comercio)

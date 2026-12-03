@@ -130,3 +130,22 @@ def test_editar_plantilla(comercios, firmar):
     assert editada == inicial | cambios | {"actualizadaEn": editada["actualizadaEn"]}
     assert editada["actualizadaEn"] > inicial["actualizadaEn"]
     assert cliente.get(ruta, headers=titular).json() == editada
+
+
+@pytest.mark.skipif(os.getenv("SALVA_TEST_POSTGRES") != "1", reason="Requiere base local migrada")
+def test_archivar_plantilla(comercios, firmar):
+    cliente = TestClient(app)
+    titular, otro = [firmar(*cuenta) for cuenta in comercios]
+    inicial = cliente.post(BASE, json=DATOS, headers=titular).json()
+    ruta = BASE + "/" + inicial["plantillaId"]
+    assert cliente.post(ruta + "/archivar", headers=otro).status_code == 403
+    assert cliente.get(ruta, headers=titular).json() == inicial
+    assert cliente.post(BASE + "/" + str(uuid4()) + "/archivar", headers=titular).status_code == 404
+    resultado = cliente.post(ruta + "/archivar", headers=titular)
+    assert resultado.status_code == 200
+    archivada = resultado.json()
+    assert archivada == inicial | {"archivada": True, "actualizadaEn": archivada["actualizadaEn"]}
+    assert cliente.get(BASE, headers=titular).json() == []
+    assert cliente.get(BASE + "?incluirArchivadas=true", headers=titular).json() == [archivada]
+    assert cliente.post(ruta + "/archivar", headers=titular).json() == archivada
+    assert cliente.get(ruta, headers=titular).json() == archivada

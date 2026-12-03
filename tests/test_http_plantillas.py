@@ -180,6 +180,18 @@ def test_publicacion_conserva_datos_originales(comercios, firmar, monkeypatch):
         # La API y la prueba ven la misma transacción; el rollback incluye la política inmutable.
         conn.row_factory = dict_row
         monkeypatch.setattr(psycopg, "connect", lambda **kwargs: nullcontext(conn))
+        ruta_similar = f"/comercios/me/publicaciones/{publicacion}/similar"
+        copia = cliente.get(ruta_similar, headers=titular)
+        assert copia.status_code == 200
+        borrador = copia.json()["borrador"]
+        assert copia.json()["publicacionOrigenId"] == str(publicacion)
+        assert borrador["plantillaId"] == plantilla["plantillaId"]
+        assert (borrador["cantidad"], borrador["precioRemate"], borrador["valorMinimoGarantizado"]) == (1, 4000, 9500)
+        assert cliente.get(ruta_similar, headers=firmar(*comercios[1])).status_code == 403
+        inexistente = f"/comercios/me/publicaciones/{uuid4()}/similar"
+        assert cliente.get(inexistente, headers=titular).status_code == 404
+        assert conn.execute("SELECT count(*) AS total FROM publicaciones WHERE comercio_id=%s",
+                            (comercios[0][1],)).fetchone()["total"] == 1
         cliente.put(ruta, json=DATOS | {"nombre": "Otro nombre"}, headers=titular).raise_for_status()
         cliente.post(ruta + "/archivar", headers=titular).raise_for_status()
         from psycopg.rows import tuple_row

@@ -4,7 +4,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi.exceptions import RequestValidationError
-from .rutas_plantillas import router
+from .rutas_plantillas import router as plantillas
+from .rutas_publicaciones import router as publicaciones
 from .sesion import ErrorAPI, respuesta_error, esquema_invalido
 
 app = FastAPI(title="Salva Bolsa API", version="1.0.0")
@@ -19,4 +20,5 @@ app.add_middleware(
 
 app.add_exception_handler(ErrorAPI, respuesta_error)
 app.add_exception_handler(RequestValidationError, esquema_invalido)
-app.include_router(router)
+app.include_router(plantillas)
+app.include_router(publicaciones)

@@ -11,7 +11,7 @@ def datos():
 
 
 @pytest.mark.parametrize("campo,valor", [
-    ("nombre", ""), ("nombre", "a" * 61), ("descripcionContenido", "a" * 201),
+    ("nombre", ""), ("nombre", "   "), ("descripcionContenido", "   "), ("nombre", "a" * 61), ("descripcionContenido", "a" * 201),
     ("categoria", "OTRA"), ("alergenos", []), ("alergenos", ["GLUTEN", "GLUTEN"]),
     ("alergenos", ["SIN_ALERGENOS_DECLARADOS", "LECHE_LACTOSA"]),
     ("valorReferencia", 0), ("valorReferencia", True), ("valorReferencia", 2**63),

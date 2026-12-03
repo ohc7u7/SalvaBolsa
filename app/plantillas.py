@@ -11,7 +11,7 @@ Alergeno = Literal[
 ]
 
 
-class PlantillaEntrada(BaseModel):
+class DatosPlantilla(BaseModel):
     nombre: Annotated[str, Field(min_length=1, max_length=60)]
     categoria: Categoria
     descripcionContenido: Annotated[str, Field(min_length=1, max_length=200)]
@@ -28,7 +28,16 @@ class PlantillaEntrada(BaseModel):
         return valores
 
 
-class PlantillaSalida(PlantillaEntrada):
+class PlantillaEntrada(DatosPlantilla):
+    @field_validator("nombre", "descripcionContenido")
+    @classmethod
+    def texto_con_contenido(cls, texto):
+        if not texto.strip():
+            raise ValueError("Escribe al menos un carácter distinto de espacio.")
+        return texto
+
+
+class PlantillaSalida(DatosPlantilla):
     plantillaId: UUID
     archivada: bool
     creadaEn: AwareDatetime

@@ -32,3 +32,25 @@ def test_validacion_identifica_campos_sin_repetir_datos(firmar):
     assert {d["campo"] for d in detalles} == {"nombre", "telefono"}
     assert all(d["motivo"] for d in detalles)
     assert "dato-sensible" not in res.text
+
+
+def test_ruta_y_metodo_devuelven_error_estandar():
+    cliente = TestClient(app)
+    for res, estado, codigo in [
+        (cliente.get("/ruta-inexistente"), 404, "RECURSO_NO_ENCONTRADO"),
+        (cliente.delete("/vecinos/me"), 405, "METODO_NO_PERMITIDO"),
+    ]:
+        assert res.status_code == estado
+        assert res.json()["code"] == codigo
+        assert set(res.json()) == {"code", "message", "details", "timestamp"}
+    assert "Allow" in res.headers
+
+
+def test_excepcion_inesperada_devuelve_error_estandar(monkeypatch, firmar):
+    def fallo(**kwargs):
+        raise RuntimeError("dato privado")
+    monkeypatch.setattr(psycopg, "connect", fallo)
+    cliente = TestClient(app, raise_server_exceptions=False)
+    res = cliente.get("/vecinos/me", headers=firmar(uuid4(), rol="VECINO"))
+    assert res.status_code == 500 and res.json()["code"] == "ERROR_INTERNO"
+    assert "dato privado" not in res.text

@@ -5,6 +5,7 @@ import psycopg
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from starlette.exceptions import HTTPException
 from fastapi.exceptions import RequestValidationError
 from .rutas_rescates import router as rescates
 from .rutas_vecinos import router as vecinos
@@ -22,8 +23,21 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Idempotency-Key"],
 )
 
+@app.exception_handler(404)
+def ruta_desconocida(request: Request, exc: HTTPException):
+    return respuesta_error(request, ErrorAPI(404, "RECURSO_NO_ENCONTRADO", "No se encontró la ruta."))
+
+
+@app.exception_handler(405)
+def metodo_incorrecto(request: Request, exc: HTTPException):
+    respuesta = respuesta_error(request, ErrorAPI(405, "METODO_NO_PERMITIDO", "El método no está permitido."))
+    respuesta.headers.update(exc.headers or {})
+    return respuesta
+
+
+@app.exception_handler(Exception)
 @app.exception_handler(psycopg.OperationalError)
-def error_conexion(request: Request, exc: psycopg.OperationalError):
+def error_interno(request: Request, exc: Exception):
     return respuesta_error(request, ErrorAPI(500, "ERROR_INTERNO", "No se pudo completar la solicitud."))
 
 

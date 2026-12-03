@@ -133,7 +133,7 @@ def test_reenvio_generico_y_commit(simulada, monkeypatch, estado, caplog):
         raise RuntimeError("vrf_secreto " + DATOS["email"])
     envio.enviar.side_effect = enviar
     res = post("verificacion-email/reenviar", {"email": DATOS["email"].upper()})
-    assert res.status_code == 202 and res.json() == {"mensaje": registro.MENSAJE_REENVIO}
+    assert res.status_code == 202 and res.json() == {"mensaje": correo_cuenta.MENSAJE_REENVIO}
     assert emitir.call_count == (1 if estado == "PENDIENTE" else 0)
     assert conn.execute.call_args_list[0].args[1] == (DATOS["email"],)
     assert "vrf_secreto" not in caplog.text and DATOS["email"] not in caplog.text

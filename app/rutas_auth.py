@@ -4,7 +4,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from .esquemas_auth import LoginRequest, RefreshRequest, TokenResponse
 from .sesion import ErrorAPI, sesion_verificada
 from .servicios import sesiones
-from .servicios import registro
+from .servicios import registro, correo_cuenta
 from .esquemas_auth import (RegistroVecinoRequest, TokenEnlaceRequest, EmailRequest,
                             CuentaRegistrada, MensajeGenerico)
 
@@ -33,14 +33,14 @@ def registrar_vecino(datos: RegistroVecinoRequest, claims=Depends(autorizacion_o
 @router.post("/verificacion-email/confirmar", operation_id="confirmarVerificacionEmail",
              response_model=CuentaRegistrada, dependencies=[Depends(autorizacion_opcional)])
 def confirmar_verificacion_email(datos: TokenEnlaceRequest):
-    return registro.confirmar(datos.token)
+    return correo_cuenta.confirmar(datos.token)
 
 
 @router.post("/verificacion-email/reenviar", operation_id="reenviarVerificacionEmail",
              status_code=202, response_model=MensajeGenerico,
              dependencies=[Depends(autorizacion_opcional)])
 def reenviar_verificacion_email(datos: EmailRequest):
-    return registro.reenviar(datos.email)
+    return correo_cuenta.reenviar(datos.email)
 
 
 @router.post("/login", operation_id="iniciarSesion", response_model=TokenResponse,

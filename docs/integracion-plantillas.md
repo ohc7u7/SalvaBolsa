@@ -29,11 +29,20 @@ al emisor. El equipo de autenticación debe confirmar el algoritmo de firma y lo
 antes de la integración con el login real; el contrato solo prescribe JWT y
 sus claims. Para cambiar de verificador, integrar la dependencia comercio_actual.
 
-Desde la raíz del backend en PowerShell:
+## Pruebas de integración
 
-    . .\entorno.ps1
+Preparar una base exclusiva de pruebas con el esquema inicial y la migración 001.
+Configurar el host, el puerto, el rol y el archivo de contraseñas siguiendo la
+[guía de instalación](instalacion.md). Si se usa el entorno portátil, cargar
+`entorno.ps1` antes de seleccionar la base de pruebas.
+
+Desde la raíz del backend, con una base de pruebas llamada `salvabolsa_pruebas`:
+
+    $env:PGDATABASE = 'salvabolsa_pruebas'
+    psql -Atc 'SELECT current_database()'
+    if ($LASTEXITCODE -ne 0) { throw 'Revisa la conexión a la base de pruebas.' }
     $env:SALVA_TEST_POSTGRES = '1'
     .\.venv\Scripts\python.exe -m pytest -q
 
-La prueba firma credenciales temporales y ejecuta las rutas FastAPI contra la
-base migrada; el emisor real y los clientes Vue/Flutter se prueban al integrar.
+La prueba firma credenciales temporales y ejecuta las rutas FastAPI sobre esa
+base. La integración con el emisor real y los clientes Vue y Flutter se prueba por separado.

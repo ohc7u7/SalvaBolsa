@@ -1,33 +1,14 @@
-from datetime import datetime
 from os import getenv
 from uuid import UUID
 
 import jwt
-from fastapi import Depends, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from zoneinfo import ZoneInfo
+
+from .errores import ErrorAPI
+
 
 bearer = HTTPBearer(auto_error=False)
-
-
-class ErrorAPI(Exception):
-    def __init__(self, estado, codigo, mensaje):
-        self.estado = estado
-        self.codigo = codigo
-        self.mensaje = mensaje
-
-
-def respuesta_error(request: Request, error: ErrorAPI):
-    return JSONResponse(status_code=error.estado, content={
-        "code": error.codigo, "message": error.mensaje, "details": [],
-        "timestamp": datetime.now(ZoneInfo("America/Santiago")).isoformat(),
-    })
-
-
-def esquema_invalido(request: Request, error: RequestValidationError):
-    return respuesta_error(request, ErrorAPI(400, "VALIDACION_ESQUEMA", "Revisa los campos enviados."))
 
 
 def sesion_verificada(token: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:

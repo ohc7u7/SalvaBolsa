@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.plantillas import PlantillaEntrada
+from app.esquemas.plantillas import PlantillaEntrada
 
 
 def datos():
@@ -11,7 +11,7 @@ def datos():
 
 
 @pytest.mark.parametrize("campo,valor", [
-    ("nombre", ""), ("nombre", "a" * 61), ("descripcionContenido", "a" * 201),
+    ("nombre", ""), ("nombre", "   "), ("descripcionContenido", "   "), ("nombre", "a" * 61), ("descripcionContenido", "a" * 201),
     ("categoria", "OTRA"), ("alergenos", []), ("alergenos", ["GLUTEN", "GLUTEN"]),
     ("alergenos", ["SIN_ALERGENOS_DECLARADOS", "LECHE_LACTOSA"]),
     ("valorReferencia", 0), ("valorReferencia", True), ("valorReferencia", 2**63),
@@ -28,7 +28,7 @@ def test_admite_limites_y_declaracion_sin_alergenos():
 
 
 def test_salida_conserva_identidad_y_fechas_con_zona():
-    from app.plantillas import PlantillaSalida
+    from app.esquemas.plantillas import PlantillaSalida
 
     entrada = datos() | dict(plantillaId="2a7c9e10-3b4d-4e5f-8a6b-7c8d9e0f1a2b",
                              archivada=False, creadaEn="2026-12-02T17:00:00-03:00",

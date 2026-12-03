@@ -1,12 +1,31 @@
-from .historial import ESTADOS
-from .rutas_plantillas import CODIGO_POR_CATEGORIA
-from .sesion import ErrorAPI
+from ..esquemas.categorias import CODIGO_POR_CATEGORIA
+from ..nucleo.conexion import conexion, lectura_consistente
+from ..nucleo.errores import ErrorAPI
+from ..repositorios import pedidos as repositorio
+
+
+ESTADOS = {
+    "RESERVADA": "EN_CARRITO",
+    "CONFIRMADA": "CONFIRMADO",
+    "RETIRADA": "RETIRADO",
+    "EXPIRADA_NO_SHOW": "NO_RETIRADO",
+    "ANULADA": "ANULADO",
+    "CANCELADA_REEMBOLSADA": "CANCELADO_REEMBOLSO",
+}
+
+ACTIVOS = {"RESERVADA", "CONFIRMADA"}
+GRUPOS = {
+    "ACTIVOS": ACTIVOS,
+    "HISTORIAL": ESTADOS.keys() - ACTIVOS,
+    "TODOS": set(ESTADOS),
+}
+
 
 ESTADO_API = {interno: externo for externo, interno in ESTADOS.items()}
 INSIGNIAS = {
     "RESERVADA": "En carrito", "CONFIRMADA": "Pagado · Pendiente de retiro",
     "RETIRADA": "Retirado", "EXPIRADA_NO_SHOW": "No retirado",
-    "ANULADA": "Anulado", "CANCELADA_REEMBOLSADA": "Cancelado con reembolso",
+    "ANULADA": "Anulado", "CANCELADA_REEMBOLSADA": "Cancelado · Reembolsado",
 }
 
 
@@ -17,6 +36,11 @@ def sin_representacion():
 def item_pedido(d, estado):
     estados = {"RETENIDA": "RESERVADA", "ADJUDICADA": "RESERVADA", "RETIRADA": "RETIRADA",
                "NO_RETIRADA": "EXPIRADA"}
+    if d["reserva_estado"] == "LIBERADA" and estado in {"ANULADA", "CANCELADA_REEMBOLSADA"}:
+        liberada_at = d["cerrada_at"] or d["quitado_at"]
+        if liberada_at is None:
+            raise sin_representacion()
+        estados["LIBERADA"] = "EXPIRADA" if liberada_at >= d["fin_at"] else "DISPONIBLE"
     if d["reserva_estado"] not in estados:
         raise sin_representacion()
     item = dict(itemId=d["id"], bolsaId=d["bolsa_id"], publicacionId=d["publicacion_id"],
@@ -45,6 +69,8 @@ def reembolso_api(r):
 def presentar_pedido(p, detalles, pagos, devoluciones):
     estado = ESTADO_API[p["estado"]]
     activos = [d for d in detalles if d["quitado_at"] is None]
+    if estado == "ANULADA" and not activos:
+        activos = sorted(detalles, key=lambda d: (d["quitado_at"], d["id"]), reverse=True)[:3]
     fines = {d["fin_at"] for d in activos}
     if len(fines) != 1:
         raise sin_representacion()
@@ -79,3 +105,29 @@ def presentar_pedido(p, detalles, pagos, devoluciones):
                                         corteCierre=p["cierre_at"], liquidadoEn=r["liquidado_en"],
                                         estadoReembolso=reembolso["estado"])
     return datos
+
+
+def metricas(usuario):
+    with conexion() as conn:
+        return repositorio.metricas(conn, usuario)
+
+
+def pagina_de_pedidos(conn, vecino, grupo, estados, pagina, tamano):
+    seleccion = GRUPOS[grupo]
+    if estados:
+        seleccion = seleccion.intersection(estados)
+    return repositorio.pagina(conn, vecino, [ESTADOS[estado] for estado in seleccion], pagina, tamano)
+
+
+def pedidos(usuario, grupo, estado, page, size):
+    with lectura_consistente() as conn:
+        filas, total = pagina_de_pedidos(conn, usuario, grupo, estado or [], page, size)
+        ids = [fila["id"] for fila in filas]
+        detalles, pagos, devoluciones = repositorio.movimientos_de_pagina(conn, usuario, ids)
+        items = []
+        for fila in filas:
+            id_pedido = fila["id"]
+            items.append(presentar_pedido(fila, detalles.get(id_pedido, []), pagos.get(id_pedido, []),
+                                          devoluciones.get(id_pedido, [])))
+    return {"items": items, "meta": {"page": page, "size": size, "totalItems": total,
+                                     "totalPages": (total + size - 1) // size}}

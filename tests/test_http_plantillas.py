@@ -195,3 +195,14 @@ def test_editar_plantilla_archivada(comercios, firmar):
     assert respuesta.status_code == 409
     assert respuesta.json()["code"] == "TRANSICION_NO_PERMITIDA"
     assert cliente.get(ruta, headers=titular).json() == archivo.json()
+
+
+@pytest.mark.parametrize("campo", ["nombre", "descripcionContenido"])
+@pytest.mark.parametrize("metodo", ["POST", "PUT"])
+def test_rechaza_texto_con_caracter_nulo(firmar, campo, metodo):
+    ruta = BASE if metodo == "POST" else f"{BASE}/{uuid4()}"
+    res = TestClient(app).request(metodo, ruta, json=DATOS | {campo: "Pan\x00 fresco"},
+                                  headers=firmar(uuid4(), uuid4()))
+    assert res.status_code == 400
+    assert res.json()["code"] == "VALIDACION_ESQUEMA"
+    assert res.json()["details"][0]["campo"] == campo

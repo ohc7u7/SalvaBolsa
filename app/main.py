@@ -1,35 +1,25 @@
-import os
-
-import psycopg
-
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from fastapi.exceptions import RequestValidationError
-from .rutas_rescates import router as rescates
-from .rutas_vecinos import router as vecinos
-from .rutas_plantillas import router as plantillas
-from .rutas_publicaciones import router as publicaciones
-from .sesion import ErrorAPI, respuesta_error, esquema_invalido
+from .nucleo.configuracion import origenes_web
+from .nucleo.errores import registrar_errores
+from .controladores.rescates import router as rescates
+from .controladores.perfil import router as vecinos
+from .controladores.catalogo import router as catalogo
 
-app = FastAPI(title="Salva Bolsa API", version="1.0.0")
-
-origins = os.getenv("SALVABOLSA_WEB_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[origin.strip() for origin in origins.split(",") if origin.strip()],
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "X-Idempotency-Key"],
-)
-
-@app.exception_handler(psycopg.OperationalError)
-def error_conexion(request: Request, exc: psycopg.OperationalError):
-    return respuesta_error(request, ErrorAPI(500, "ERROR_INTERNO", "No se pudo completar la solicitud."))
+class Aplicacion(FastAPI):
+    def build_middleware_stack(self):
+        # CORS también debe envolver las respuestas del manejador de errores del servidor.
+        return CORSMiddleware(
+            super().build_middleware_stack(),
+            allow_origins=origenes_web(),
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            allow_headers=["Authorization", "Content-Type", "X-Idempotency-Key"],
+        )
 
 
-app.add_exception_handler(ErrorAPI, respuesta_error)
-app.add_exception_handler(RequestValidationError, esquema_invalido)
-app.include_router(plantillas)
-app.include_router(publicaciones)
+app = Aplicacion(title="Salva Bolsa API", version="1.0.0")
+registrar_errores(app)
+app.include_router(catalogo)
 app.include_router(vecinos)
 app.include_router(rescates)

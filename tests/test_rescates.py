@@ -93,7 +93,7 @@ def test_metricas_usan_precios_de_cada_unidad_retirada(pedidos, firmar):
 
 
 def test_pagina_de_pedidos_respeta_grupo_estado_y_vecino(pedidos):
-    from app.historial import pagina_de_pedidos
+    from app.servicios.compras_pagos import pagina_de_pedidos
 
     (titular, otro), agregar = pedidos
     activo = agregar(titular, "CONFIRMADO", [3000])
@@ -111,7 +111,8 @@ def test_pagina_de_pedidos_respeta_grupo_estado_y_vecino(pedidos):
 
 
 def test_cinco_pedidos_sin_duplicados_y_con_importes_historicos(pedidos):
-    from app.historial import pagina_de_pedidos, movimientos_de_pagina
+    from app.repositorios.pedidos import movimientos_de_pagina
+    from app.servicios.compras_pagos import pagina_de_pedidos
 
     (vecino, otro), agregar = pedidos
     propios = {agregar(vecino, "CONFIRMADO", [1000, 1200, 1500]) for _ in range(5)}
@@ -136,7 +137,7 @@ def test_cinco_pedidos_sin_duplicados_y_con_importes_historicos(pedidos):
 
 
 def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos, firmar):
-    from app.historial import movimientos_de_pagina
+    from app.repositorios.pedidos import movimientos_de_pagina
 
     (vecino, otro), agregar = pedidos
     pedido = agregar(vecino, "NO_RETIRADO", [1995])
@@ -206,3 +207,56 @@ def test_historial_http_paginado(pedidos, firmar):
         assert cliente.get(url, params=invalido, headers=headers).status_code == 400
     assert cliente.get(url).status_code == 401
     assert cliente.get(url, headers=firmar(uuid4(), uuid4())).status_code == 403
+
+
+@pytest.mark.parametrize("estado", ["ANULADO", "CANCELADO_REEMBOLSO"])
+@pytest.mark.parametrize("segundos,esperado", [(-1,"DISPONIBLE"), (0,"EXPIRADA"), (1,"EXPIRADA")])
+def test_reserva_liberada(pedidos, firmar, estado, segundos, esperado):
+    (vecino, _), agregar = pedidos
+    pedido = agregar(vecino, estado, [3000])
+    with psycopg.connect() as conn:
+        conn.execute("""
+            UPDATE reservas r SET estado='LIBERADA', cerrada_at=pub.fin_at + %s * interval '1 second'
+            FROM detalles_pedido d JOIN publicaciones pub ON pub.id=d.publicacion_id
+            WHERE r.detalle_id=d.id AND d.pedido_id=%s
+        """, (segundos, pedido))
+    respuesta = TestClient(app).get("/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
+    assert respuesta.status_code == 200
+    compra = respuesta.json()["items"][0]
+    assert compra["items"][0]["estadoBolsa"] == esperado
+    if estado == "CANCELADO_REEMBOLSO":
+        assert compra["insignia"] == "Cancelado · Reembolsado"
+
+
+def test_anulado_recupera_tres_quitadas_y_excluye_vacios(pedidos, firmar):
+    (vecino, _), agregar = pedidos
+    agregar(vecino, "ANULADO", [])
+    carrito = agregar(vecino, "EN_CARRITO", [1000])
+    anulado = agregar(vecino, "ANULADO", [1000, 2000, 3000, 4000])
+    with psycopg.connect() as conn:
+        conn.execute("""
+            UPDATE detalles_pedido SET quitado_at=now() + precio_clp * interval '1 second'
+            WHERE pedido_id=ANY(%s)
+        """, ([anulado, carrito],))
+    respuesta = TestClient(app).get("/vecinos/me/pedidos?size=1", headers=firmar(vecino, rol="VECINO"))
+    pagina = respuesta.json()
+    assert pagina["meta"]["totalItems"] == 1
+    assert [i["precioRemate"] for i in pagina["items"][0]["items"]] == [4000, 3000, 2000]
+
+
+@pytest.mark.parametrize("segundos,esperado", [(-1, "DISPONIBLE"), (0, "EXPIRADA")])
+def test_fecha_del_detalle_quitado_suple_el_cierre_de_la_reserva(pedidos, firmar, segundos, esperado):
+    (vecino, _), agregar = pedidos
+    pedido = agregar(vecino, "ANULADO", [3000])
+    with psycopg.connect() as conn:
+        conn.execute("""
+            UPDATE detalles_pedido d SET quitado_at=p.fin_at + %s * interval '1 second'
+            FROM publicaciones p WHERE p.id=d.publicacion_id AND d.pedido_id=%s
+        """, (segundos, pedido))
+        conn.execute("""
+            UPDATE reservas r SET estado='LIBERADA', cerrada_at=NULL
+            FROM detalles_pedido d WHERE r.detalle_id=d.id AND d.pedido_id=%s
+        """, (pedido,))
+    res = TestClient(app).get("/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
+    assert res.status_code == 200
+    assert res.json()["items"][0]["items"][0]["estadoBolsa"] == esperado

@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
+from .texto import sin_caracter_nulo
+
 Categoria = Literal["LACTEOS", "PANADERIA_PASTELERIA", "ABARROTES", "FIAMBRERIA", "FRUTAS_VERDURAS"]
 Alergeno = Literal[
     "GLUTEN", "LECHE_LACTOSA", "HUEVO", "FRUTOS_SECOS", "MANI", "SOYA",
@@ -11,7 +13,7 @@ Alergeno = Literal[
 ]
 
 
-class PlantillaEntrada(BaseModel):
+class DatosPlantilla(BaseModel):
     nombre: Annotated[str, Field(min_length=1, max_length=60)]
     categoria: Categoria
     descripcionContenido: Annotated[str, Field(min_length=1, max_length=200)]
@@ -28,7 +30,18 @@ class PlantillaEntrada(BaseModel):
         return valores
 
 
-class PlantillaSalida(PlantillaEntrada):
+class PlantillaEntrada(DatosPlantilla):
+    validar_texto = field_validator("nombre", "descripcionContenido", mode="before")(sin_caracter_nulo)
+
+    @field_validator("nombre", "descripcionContenido")
+    @classmethod
+    def texto_con_contenido(cls, texto):
+        if not texto.strip():
+            raise ValueError("Escribe al menos un carácter distinto de espacio.")
+        return texto
+
+
+class PlantillaSalida(DatosPlantilla):
     plantillaId: UUID
     archivada: bool
     creadaEn: AwareDatetime

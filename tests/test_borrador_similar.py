@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.rutas_publicaciones import SANTIAGO, preparar_borrador
+from app.servicios.bolsas_catalogo import SANTIAGO, preparar_borrador
 
 
 @pytest.mark.parametrize("hora, vigente", [(11, True), (13, False), (14, False)])

@@ -149,3 +149,39 @@ def test_archivar_plantilla(comercios, firmar):
     assert cliente.get(BASE + "?incluirArchivadas=true", headers=titular).json() == [archivada]
     assert cliente.post(ruta + "/archivar", headers=titular).json() == archivada
     assert cliente.get(ruta, headers=titular).json() == archivada
+
+
+@pytest.mark.skipif(os.getenv("SALVA_TEST_POSTGRES") != "1", reason="Requiere base local migrada")
+def test_publicacion_conserva_datos_originales(comercios, firmar, monkeypatch):
+    from contextlib import nullcontext
+    from psycopg.rows import dict_row
+
+    cliente = TestClient(app)
+    titular = firmar(*comercios[0])
+    plantilla = cliente.post(BASE, json=DATOS, headers=titular).json()
+    ruta = BASE + "/" + plantilla["plantillaId"]
+    with psycopg.connect(options="-c search_path=salvabolsa,public") as conn, conn.transaction(force_rollback=True):
+        politica = conn.execute("""
+            INSERT INTO politicas_negocio(vigente_desde, regla_credencial_comercial, umbral_transferencia_clp)
+            VALUES (now(), 'Prueba', 5000) RETURNING id
+        """).fetchone()[0]
+        publicacion = conn.execute("""
+            INSERT INTO publicaciones(comercio_id, plantilla_id, categoria_id, politica_id,
+                nombre, contenido_posible, alergenos, precio_clp, valor_minimo_clp, cantidad_inicial,
+                fecha_local, inicio_at, fin_at, cierre_at, limite_retiro_at, declaracion_version,
+                declaracion_aceptada_at)
+            SELECT comercio_id, id, categoria_id, %s, nombre, contenido_posible, alergenos,
+                4000, valor_referencia_clp, 1, DATE '2026-12-02', '2026-12-02 12:00-03',
+                '2026-12-02 13:00-03', '2026-12-02 14:00-03', '2026-12-02 13:15-03', 'prueba', now()
+            FROM plantillas_bolsa WHERE id=%s RETURNING id
+        """, (politica, plantilla["plantillaId"])).fetchone()[0]
+        consulta = "SELECT * FROM publicaciones WHERE id=%s"
+        original = conn.execute(consulta, (publicacion,)).fetchone()
+        # La API y la prueba ven la misma transacción; el rollback incluye la política inmutable.
+        conn.row_factory = dict_row
+        monkeypatch.setattr(psycopg, "connect", lambda **kwargs: nullcontext(conn))
+        cliente.put(ruta, json=DATOS | {"nombre": "Otro nombre"}, headers=titular).raise_for_status()
+        cliente.post(ruta + "/archivar", headers=titular).raise_for_status()
+        from psycopg.rows import tuple_row
+        conn.row_factory = tuple_row
+        assert conn.execute(consulta, (publicacion,)).fetchone() == original

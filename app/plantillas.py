@@ -1,0 +1,26 @@
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+Categoria = Literal["LACTEOS", "PANADERIA_PASTELERIA", "ABARROTES", "FIAMBRERIA", "FRUTAS_VERDURAS"]
+Alergeno = Literal[
+    "GLUTEN", "LECHE_LACTOSA", "HUEVO", "FRUTOS_SECOS", "MANI", "SOYA",
+    "PESCADO", "CRUSTACEOS_MARISCOS", "SESAMO", "SULFITOS", "SIN_ALERGENOS_DECLARADOS",
+]
+
+
+class PlantillaEntrada(BaseModel):
+    nombre: Annotated[str, Field(min_length=1, max_length=60)]
+    categoria: Categoria
+    descripcionContenido: Annotated[str, Field(min_length=1, max_length=200)]
+    alergenos: Annotated[list[Alergeno], Field(min_length=1)]
+    valorReferencia: Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
+
+    @field_validator("alergenos")
+    @classmethod
+    def verificar_declaracion(cls, valores: list[Alergeno]) -> list[Alergeno]:
+        if len(set(valores)) != len(valores):
+            raise ValueError("Los alérgenos deben ser únicos")
+        if "SIN_ALERGENOS_DECLARADOS" in valores and len(valores) > 1:
+            raise ValueError("La declaración sin alérgenos debe ir sola")
+        return valores

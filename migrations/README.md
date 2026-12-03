@@ -20,3 +20,10 @@ marcas de tiempo: los clientes omiten ambas al crear y las reciben al leer.
 Para verificar en el entorno local Windows, cargar entorno.ps1, establecer
 SALVA_TEST_POSTGRES=1 y ejecutar python -m pytest con el entorno virtual activo.
 La prueba de integración revierte los registros de prueba al finalizar.
+
+## 002: Idempotencia
+
+Aplicar `002_idempotencia.sql` despues de `001_fechas_plantillas.sql`.
+Crea las reservas de idempotencia por usuario y operacion, con vigencia de 24 horas.
+
+    psql -v ON_ERROR_STOP=1 -f migrations/002_idempotencia.sql

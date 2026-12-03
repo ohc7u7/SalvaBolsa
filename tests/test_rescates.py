@@ -82,7 +82,7 @@ def pedidos(monkeypatch):
 def test_metricas_usan_precios_de_cada_unidad_retirada(pedidos, firmar):
     (titular, otro), agregar = pedidos
     cliente = TestClient(app)
-    ruta = "/vecinos/me/metricas"
+    ruta = "/api/v1/vecinos/me/metricas"
     cabecera = firmar(titular, rol="VECINO")
     assert cliente.get(ruta, headers=cabecera).json() == {"bolsasRescatadas": 0, "ahorroAcumulado": 0}
     agregar(titular, "RETIRADO", [2990, 4500])
@@ -168,7 +168,7 @@ def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos, fi
             VALUES (%s,1,now(),'SIN_RESPUESTA')
         """, (operacion,))
         conn.execute("UPDATE reembolsos SET estado='REINTENTANDO' WHERE id=%s", (devolucion["id"],))
-        res = TestClient(app).get("/vecinos/me/pedidos?grupo=HISTORIAL", headers=firmar(vecino, rol="VECINO"))
+        res = TestClient(app).get("/api/v1/vecinos/me/pedidos?grupo=HISTORIAL", headers=firmar(vecino, rol="VECINO"))
         assert res.status_code == 200, res.text
         compra = res.json()["items"][0]
         assert compra["liquidacion"]["compensacionComercio"] == 1396
@@ -180,7 +180,7 @@ def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos, fi
 def test_historial_http_paginado(pedidos, firmar):
     (titular, otro), agregar = pedidos
     cliente = TestClient(app)
-    url = "/vecinos/me/pedidos"
+    url = "/api/v1/vecinos/me/pedidos"
     headers = firmar(titular, rol="VECINO")
     assert cliente.get(url, headers=headers).json() == {
         "items": [], "meta": {"page": 0, "size": 20, "totalItems": 0, "totalPages": 0}}

@@ -13,21 +13,36 @@ bearer = HTTPBearer(auto_error=False)
 
 
 class ErrorAPI(Exception):
-    def __init__(self, estado, codigo, mensaje):
+    def __init__(self, estado, codigo, mensaje, detalles=None):
         self.estado = estado
         self.codigo = codigo
         self.mensaje = mensaje
+        self.detalles = detalles if detalles is not None else []
 
 
 def respuesta_error(request: Request, error: ErrorAPI):
     return JSONResponse(status_code=error.estado, content={
-        "code": error.codigo, "message": error.mensaje, "details": [],
+        "code": error.codigo, "message": error.mensaje, "details": error.detalles,
         "timestamp": datetime.now(ZoneInfo("America/Santiago")).isoformat(),
     })
 
 
 def esquema_invalido(request: Request, error: RequestValidationError):
-    return respuesta_error(request, ErrorAPI(400, "VALIDACION_ESQUEMA", "Revisa los campos enviados."))
+    detalles = []
+    for fallo in error.errors():
+        ruta = fallo.get("loc", ())
+        if ruta and ruta[0] in {"body", "query", "path", "header"}:
+            ruta = ruta[1:]
+        campo = ".".join(str(parte) for parte in ruta)
+        valor = fallo.get("input")
+        sensible = any(nombre in campo.lower() for nombre in
+                       ("password", "contrasena", "token", "codigo"))
+        if not ruta or sensible or fallo.get("type") == "missing" or not isinstance(valor, (str, int, float, bool)):
+            valor = ""
+        else:
+            valor = str(valor)[:100]
+        detalles.append({"campo": campo, "motivo": fallo["msg"], "valor": valor})
+    return respuesta_error(request, ErrorAPI(400, "VALIDACION_ESQUEMA", "Revisa los campos enviados.", detalles))
 
 
 def sesion_verificada(token: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:

@@ -12,7 +12,7 @@ from .rutas_plantillas import router as plantillas
 from .rutas_publicaciones import router as publicaciones
 from .sesion import ErrorAPI, respuesta_error, esquema_invalido
 
-app = FastAPI(title="Salva Bolsa API", version="1.0.0")
+app = FastAPI(title="Salva Bolsa API", version="1.0.1")
 
 origins = os.getenv("SALVABOLSA_WEB_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 app.add_middleware(
@@ -20,6 +20,7 @@ app.add_middleware(
     allow_origins=[origin.strip() for origin in origins.split(",") if origin.strip()],
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "X-Idempotency-Key"],
+    expose_headers=["X-Idempotency-Replayed"],
 )
 
 @app.exception_handler(psycopg.OperationalError)
@@ -29,7 +30,7 @@ def error_conexion(request: Request, exc: psycopg.OperationalError):
 
 app.add_exception_handler(ErrorAPI, respuesta_error)
 app.add_exception_handler(RequestValidationError, esquema_invalido)
-app.include_router(plantillas)
-app.include_router(publicaciones)
-app.include_router(vecinos)
-app.include_router(rescates)
+app.include_router(plantillas, prefix="/api/v1")
+app.include_router(publicaciones, prefix="/api/v1")
+app.include_router(vecinos, prefix="/api/v1")
+app.include_router(rescates, prefix="/api/v1")

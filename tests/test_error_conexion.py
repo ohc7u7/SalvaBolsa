@@ -13,7 +13,7 @@ def test_conexion_caida_devuelve_error_json(monkeypatch, firmar):
 
     monkeypatch.setattr(psycopg, "connect", sin_conexion)
     cliente = TestClient(app, raise_server_exceptions=False)
-    respuesta = cliente.get("/vecinos/me", headers=firmar(uuid4(), rol="VECINO"))
+    respuesta = cliente.get("/api/v1/vecinos/me", headers=firmar(uuid4(), rol="VECINO"))
     assert respuesta.status_code == 500
     assert respuesta.headers["content-type"].startswith("application/json")
     error = respuesta.json()

@@ -17,6 +17,8 @@ def sin_representacion():
 def item_pedido(d, estado):
     estados = {"RETENIDA": "RESERVADA", "ADJUDICADA": "RESERVADA", "RETIRADA": "RETIRADA",
                "NO_RETIRADA": "EXPIRADA"}
+    if d["reserva_estado"] == "LIBERADA" and estado in {"ANULADA", "CANCELADA_REEMBOLSADA"}:
+        estados["LIBERADA"] = "EXPIRADA" if d["cerrada_at"] >= d["fin_at"] else "DISPONIBLE"
     if d["reserva_estado"] not in estados:
         raise sin_representacion()
     item = dict(itemId=d["id"], bolsaId=d["bolsa_id"], publicacionId=d["publicacion_id"],
@@ -45,6 +47,8 @@ def reembolso_api(r):
 def presentar_pedido(p, detalles, pagos, devoluciones):
     estado = ESTADO_API[p["estado"]]
     activos = [d for d in detalles if d["quitado_at"] is None]
+    if estado == "ANULADA" and not activos:
+        activos = sorted(detalles, key=lambda d: (d["quitado_at"], d["id"]), reverse=True)[:3]
     fines = {d["fin_at"] for d in activos}
     if len(fines) != 1:
         raise sin_representacion()

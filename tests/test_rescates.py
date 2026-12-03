@@ -206,3 +206,35 @@ def test_historial_http_paginado(pedidos, firmar):
         assert cliente.get(url, params=invalido, headers=headers).status_code == 400
     assert cliente.get(url).status_code == 401
     assert cliente.get(url, headers=firmar(uuid4(), uuid4())).status_code == 403
+
+
+@pytest.mark.parametrize("estado", ["ANULADO", "CANCELADO_REEMBOLSO"])
+@pytest.mark.parametrize("segundos,esperado", [(-1,"DISPONIBLE"), (0,"EXPIRADA"), (1,"EXPIRADA")])
+def test_reserva_liberada(pedidos, firmar, estado, segundos, esperado):
+    (vecino, _), agregar = pedidos
+    pedido = agregar(vecino, estado, [3000])
+    with psycopg.connect() as conn:
+        conn.execute("""
+            UPDATE reservas r SET estado='LIBERADA', cerrada_at=pub.fin_at + %s * interval '1 second'
+            FROM detalles_pedido d JOIN publicaciones pub ON pub.id=d.publicacion_id
+            WHERE r.detalle_id=d.id AND d.pedido_id=%s
+        """, (segundos, pedido))
+    respuesta = TestClient(app).get("/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
+    assert respuesta.status_code == 200
+    assert respuesta.json()["items"][0]["items"][0]["estadoBolsa"] == esperado
+
+
+def test_anulado_recupera_tres_quitadas_y_excluye_vacios(pedidos, firmar):
+    (vecino, _), agregar = pedidos
+    agregar(vecino, "ANULADO", [])
+    carrito = agregar(vecino, "EN_CARRITO", [1000])
+    anulado = agregar(vecino, "ANULADO", [1000, 2000, 3000, 4000])
+    with psycopg.connect() as conn:
+        conn.execute("""
+            UPDATE detalles_pedido SET quitado_at=now() + precio_clp * interval '1 second'
+            WHERE pedido_id=ANY(%s)
+        """, ([anulado, carrito],))
+    respuesta = TestClient(app).get("/vecinos/me/pedidos?size=1", headers=firmar(vecino, rol="VECINO"))
+    pagina = respuesta.json()
+    assert pagina["meta"]["totalItems"] == 1
+    assert [i["precioRemate"] for i in pagina["items"][0]["items"]] == [4000, 3000, 2000]

@@ -26,6 +26,10 @@ def pagina_de_pedidos(conn, vecino, grupo, estados, pagina, tamano):
             SELECT p.*, c.nombre AS nombre_comercio, c.comuna
             FROM salvabolsa.pedidos p JOIN salvabolsa.comercios c ON c.id=p.comercio_id
             WHERE p.vecino_id=%s AND p.estado=ANY(%s)
+              AND (p.estado NOT IN ('ANULADO','EN_CARRITO') OR EXISTS (
+                  SELECT 1 FROM salvabolsa.detalles_pedido d WHERE d.pedido_id=p.id
+                    AND (p.estado='ANULADO' OR d.quitado_at IS NULL)
+              ))
         ), pagina AS (
             SELECT * FROM propios ORDER BY creado_at DESC, id DESC LIMIT %s OFFSET %s
         )
@@ -50,12 +54,12 @@ def movimientos_de_pagina(conn, vecino, ids):
     filtro = (vecino, ids)
     detalles = conn.execute("""
         SELECT d.*, pub.nombre, pub.fin_at, cat.nombre AS categoria, r.bolsa_id,
-               r.estado AS reserva_estado, r.vence_at
+               r.estado AS reserva_estado, r.vence_at, r.cerrada_at
         FROM salvabolsa.pedidos p JOIN salvabolsa.detalles_pedido d ON d.pedido_id=p.id
         JOIN salvabolsa.publicaciones pub ON pub.id=d.publicacion_id
         JOIN salvabolsa.categorias cat ON cat.id=pub.categoria_id
         LEFT JOIN LATERAL (
-            SELECT bolsa_id, estado, vence_at FROM salvabolsa.reservas
+            SELECT bolsa_id, estado, vence_at, cerrada_at FROM salvabolsa.reservas
             WHERE detalle_id=d.id ORDER BY retenida_at DESC, id DESC LIMIT 1
         ) r ON true
         WHERE p.vecino_id=%s AND p.id=ANY(%s)

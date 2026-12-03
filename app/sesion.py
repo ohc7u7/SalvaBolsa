@@ -13,21 +13,39 @@ bearer = HTTPBearer(auto_error=False)
 
 
 class ErrorAPI(Exception):
-    def __init__(self, estado, codigo, mensaje):
+    def __init__(self, estado, codigo, mensaje, detalles=None):
         self.estado = estado
         self.codigo = codigo
         self.mensaje = mensaje
+        self.detalles = detalles or []
 
 
 def respuesta_error(request: Request, error: ErrorAPI):
     return JSONResponse(status_code=error.estado, content={
-        "code": error.codigo, "message": error.mensaje, "details": [],
+        "code": error.codigo, "message": error.mensaje, "details": error.detalles,
         "timestamp": datetime.now(ZoneInfo("America/Santiago")).isoformat(),
     })
 
 
 def esquema_invalido(request: Request, error: RequestValidationError):
-    return respuesta_error(request, ErrorAPI(400, "VALIDACION_ESQUEMA", "Revisa los campos enviados."))
+    motivos = {
+        "missing": "Falta este campo.", "extra_forbidden": "Se envió un campo no admitido.",
+        "string_too_long": "El texto supera el largo permitido.",
+        "string_too_short": "El texto es demasiado corto.", "string_pattern_mismatch": "Revisa el formato.",
+        "int_parsing": "Ingresa un entero.", "literal_error": "Elige una opción admitida.",
+        "greater_than_equal": "El número es inferior al mínimo.",
+        "less_than_equal": "El número supera el máximo.", "json_invalid": "El cuerpo debe ser JSON válido.",
+    }
+    detalles = []
+    for fallo in error.errors():
+        origen, *ruta = fallo["loc"]
+        # Un nombre de campo desconocido también puede contener información privada.
+        if fallo["type"] == "extra_forbidden":
+            ruta = ruta[:-1]
+        campo = ".".join(map(str, ruta)) or str(origen)
+        motivo = motivos.get(fallo["type"], "Revisa el valor y el formato del campo.")
+        detalles.append({"campo": campo, "motivo": motivo})
+    return respuesta_error(request, ErrorAPI(400, "VALIDACION_ESQUEMA", "Revisa los campos enviados.", detalles))
 
 
 def sesion_verificada(token: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:

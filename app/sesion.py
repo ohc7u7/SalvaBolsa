@@ -81,3 +81,13 @@ def vecino_actual(claims: dict = Depends(sesion_verificada)) -> UUID:
     if claims["rol"] != "VECINO":
         raise ErrorAPI(403, "ROL_NO_PERMITIDO", "Se requiere una cuenta de vecino.")
     return claims["sub"]
+
+
+def sesion_opcional(request: Request):
+    valor = request.headers.get("Authorization")
+    if valor is None:
+        return None
+    esquema, separador, credencial = valor.partition(" ")
+    if esquema.lower() != "bearer" or not separador or not credencial.strip():
+        raise ErrorAPI(401, "CREDENCIALES_INVALIDAS", "La credencial no es válida.")
+    return sesion_verificada(HTTPAuthorizationCredentials(scheme=esquema, credentials=credencial))

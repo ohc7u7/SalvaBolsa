@@ -1,22 +1,11 @@
-from fastapi import APIRouter, Depends, Request, Response
-from fastapi.security import HTTPAuthorizationCredentials
+from fastapi import APIRouter, Depends, Response
 
 from .esquemas_auth import LoginRequest, RefreshRequest, TokenResponse
-from .sesion import ErrorAPI, sesion_verificada
+from .sesion import ErrorAPI, sesion_verificada, sesion_opcional as autorizacion_opcional
 from .servicios import sesiones
 from .servicios import registro, correo_cuenta
 from .esquemas_auth import (RegistroVecinoRequest, TokenEnlaceRequest, EmailRequest,
                             CuentaRegistrada, MensajeGenerico)
-
-
-def autorizacion_opcional(request: Request):
-    valor = request.headers.get("Authorization")
-    if valor is None:
-        return
-    esquema, separador, credencial = valor.partition(" ")
-    if esquema.lower() != "bearer" or not separador or not credencial.strip():
-        raise ErrorAPI(401, "CREDENCIALES_INVALIDAS", "La credencial no es válida.")
-    return sesion_verificada(HTTPAuthorizationCredentials(scheme=esquema, credentials=credencial))
 
 
 router = APIRouter(prefix="/auth", tags=["Auth"])

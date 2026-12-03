@@ -51,6 +51,13 @@ def ruta_desconocida(request: Request, exc: HTTPException):
 def metodo_incorrecto(request: Request, exc: HTTPException):
     respuesta = respuesta_error(request, ErrorAPI(405, "METODO_NO_PERMITIDO", "El método no está permitido."))
     respuesta.headers.update(exc.headers or {})
+    ruta = request.scope.get("route")
+    if ruta is not None:
+        operaciones = request.app.openapi()["paths"].get(ruta.path_format, {})
+        metodos = set(respuesta.headers.get("allow", "").split(", ")) - {""}
+        metodos.update(m.upper() for m in operaciones if m in {"get", "head", "post", "put", "patch", "delete", "options", "trace"})
+        if metodos:
+            respuesta.headers["Allow"] = ", ".join(sorted(metodos))
     return respuesta
 
 

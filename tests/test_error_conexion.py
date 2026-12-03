@@ -71,3 +71,15 @@ def test_json_con_codificacion_invalida(cuerpo, firmar):
     assert set(error) == {"code", "message", "details", "timestamp"}
     assert error["code"] == "VALIDACION_ESQUEMA"
     assert error["details"][0]["campo"] == "body"
+
+
+@pytest.mark.parametrize("ruta,permitidos", [
+    ("/vecinos/me", {"GET", "PATCH"}),
+    ("/comercios/me/plantillas", {"GET", "POST"}),
+    (f"/comercios/me/plantillas/{uuid4()}", {"GET", "PUT"}),
+    ("/openapi.json", {"GET", "HEAD"}),
+])
+def test_allow_incluye_todos_los_metodos_de_la_ruta(ruta, permitidos):
+    res = TestClient(app).delete(ruta)
+    assert res.status_code == 405
+    assert {m.strip() for m in res.headers["allow"].split(",")} == permitidos

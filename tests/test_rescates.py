@@ -108,3 +108,54 @@ def test_pagina_de_pedidos_respeta_grupo_estado_y_vecino(pedidos):
         assert filas == [] and total == 2
         filas, total = pagina_de_pedidos(conn, titular, "ACTIVOS", ["RETIRADA"], 0, 20)
         assert filas == [] and total == 0
+
+
+def test_cinco_pedidos_sin_duplicados_y_con_importes_historicos(pedidos):
+    from app.historial import pagina_de_pedidos, movimientos_de_pagina
+
+    (vecino, otro), agregar = pedidos
+    propios = {agregar(vecino, "CONFIRMADO", [1000, 1200, 1500]) for _ in range(5)}
+    ajeno = agregar(otro, "CONFIRMADO", [4000])
+    encontrados = []
+    with psycopg.connect(row_factory=dict_row) as conn:
+        for pagina, cantidad in enumerate([2, 2, 1, 0]):
+            filas, total = pagina_de_pedidos(conn, vecino, "ACTIVOS", [], pagina, 2)
+            assert total == 5 and len(filas) == cantidad
+            ids = [fila["id"] for fila in filas]
+            detalles, pagos, devoluciones = movimientos_de_pagina(conn, vecino, ids + [ajeno])
+            assert not pagos and not devoluciones
+            assert set(detalles) == set(ids)
+            for fila in filas:
+                assert fila["total_clp"] == 3700
+                assert sorted(d["precio_clp"] for d in detalles[fila["id"]]) == [1000, 1200, 1500]
+                assert fila["direccion_retiro_snapshot"] == "Centro"
+                assert fila["nombre_comercio"] == "Panadería"
+            encontrados.extend(ids)
+    assert len(encontrados) == len(set(encontrados)) == 5
+    assert set(encontrados) == propios
+
+
+def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos):
+    from app.historial import movimientos_de_pagina
+
+    (vecino, otro), agregar = pedidos
+    pedido = agregar(vecino, "NO_RETIRADO", [1995])
+    with psycopg.connect(row_factory=dict_row) as conn:
+        pago = conn.execute("""
+            INSERT INTO pagos(pedido_id,proveedor,idempotencia,monto_clp,vence_at,estado,aplicado,aprobado_at)
+            VALUES (%s,'prueba',gen_random_uuid(),1995,now(),'APROBADO',true,now()) RETURNING id
+        """, (pedido,)).fetchone()["id"]
+        liquidacion = conn.execute("""
+            INSERT INTO liquidaciones(pedido_id,pago_id,tipo,total_clp,comercio_clp,vecino_clp,reembolso_pct)
+            VALUES (%s,%s,'NO_RETIRO',1995,1396,599,30) RETURNING id
+        """, (pedido,pago)).fetchone()["id"]
+        conn.execute("""
+            INSERT INTO reembolsos(pago_id,liquidacion_id,monto_clp,motivo,idempotencia)
+            VALUES (%s,%s,599,'NO_RETIRO',gen_random_uuid())
+        """, (pago,liquidacion))
+        _, pagos, reembolsos = movimientos_de_pagina(conn,vecino,[pedido])
+        assert len(pagos[pedido]) == 1
+        assert len(reembolsos[pedido]) == 1
+        devolucion = reembolsos[pedido][0]
+        assert (devolucion["monto_clp"], devolucion["comercio_clp"], devolucion["intentos"]) == (599,1396,0)
+        assert movimientos_de_pagina(conn,otro,[pedido]) == ({},{},{})

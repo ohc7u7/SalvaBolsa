@@ -1,6 +1,6 @@
-# Fechas de plantillas (RF-07)
+# Fechas de plantillas
 
-Las operaciones #14 y #15 devuelven creadaEn y actualizadaEn. La migración
+Al crear o consultar una plantilla, la API devuelve creadaEn y actualizadaEn. La migración
 001_fechas_plantillas.sql añade su origen a salvabolsa.plantillas_bolsa.
 
 | PostgreSQL | API | Comportamiento |

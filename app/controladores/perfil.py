@@ -3,11 +3,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 
 from ..esquemas.perfil import CambiosPerfil, PerfilVecino
+from ..nucleo.ruta_json import RutaJSON
 from ..nucleo.sesion import vecino_actual
 from ..servicios import usuarios_comercios
 
 
-router = APIRouter(prefix="/vecinos", tags=["Auth"])
+router = APIRouter(route_class=RutaJSON, prefix="/vecinos", tags=["Auth"])
 
 
 @router.get("/me", operation_id="obtenerPerfilVecino", response_model=PerfilVecino,

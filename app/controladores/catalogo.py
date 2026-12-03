@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends
 
 from ..esquemas.plantillas import PlantillaEntrada, PlantillaSalida
 from ..esquemas.publicaciones import BorradorSimilar
+from ..nucleo.ruta_json import RutaJSON
 from ..nucleo.sesion import comercio_actual
 from ..servicios import bolsas_catalogo
 
 
-router = APIRouter(tags=["Bolsas"])
+router = APIRouter(route_class=RutaJSON, tags=["Bolsas"])
 
 
 @router.post("/comercios/me/plantillas", response_model=PlantillaSalida, status_code=201, operation_id="crearPlantilla")

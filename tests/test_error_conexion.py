@@ -60,3 +60,14 @@ def test_excepcion_inesperada_devuelve_error_estandar(monkeypatch, firmar, orige
         assert "Origin" in res.headers["vary"]
     assert res.status_code == 500 and res.json()["code"] == "ERROR_INTERNO"
     assert "dato privado" not in res.text
+
+
+@pytest.mark.parametrize("cuerpo", [b'{"nombre":"\xff"}', '{"nombre":"Ana"}'.encode("utf-16")])
+def test_json_con_codificacion_invalida(cuerpo, firmar):
+    cabeceras = firmar(uuid4(), rol="VECINO") | {"Content-Type": "application/json"}
+    res = TestClient(app).patch("/vecinos/me", content=cuerpo, headers=cabeceras)
+    assert res.status_code == 400
+    error = res.json()
+    assert set(error) == {"code", "message", "details", "timestamp"}
+    assert error["code"] == "VALIDACION_ESQUEMA"
+    assert error["details"][0]["campo"] == "body"

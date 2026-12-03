@@ -5,7 +5,7 @@ from app.cambios_perfil import CambiosPerfil
 
 
 @pytest.mark.parametrize("datos", [
-    {}, {"nombre": None}, {"nombre": "x" * 81}, {"barrio": "x" * 81},
+    {}, {"nombre": None}, {"nombre": ""}, {"nombre": "   "}, {"nombre": "x" * 81}, {"barrio": "x" * 81},
     {"telefono": "123"}, {"email": "correo-invalido"}, {"usuarioId": "otro"},
     {"preferencias": {"anticipacionRecordatorioMin": -1, "canales": ["EMAIL"]}},
     {"preferencias": {"anticipacionRecordatorioMin": 30, "canales": ["EMAIL", "EMAIL"]}},

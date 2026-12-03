@@ -25,6 +25,13 @@ class CambiosPerfil(BaseModel):
     barrio: Annotated[str, Field(max_length=80)] | None = None
     preferencias: PreferenciasVecino | None = None
 
+    @field_validator("nombre")
+    @classmethod
+    def nombre_con_contenido(cls, nombre):
+        if nombre is not None and not nombre.strip():
+            raise ValueError("Escribe un nombre.")
+        return nombre
+
     @model_validator(mode="after")
     def validar_campos_enviados(self):
         if not self.model_fields_set or any(getattr(self, campo) is None for campo in self.model_fields_set):

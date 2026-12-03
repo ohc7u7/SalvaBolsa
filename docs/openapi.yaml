@@ -1,0 +1,4890 @@
+openapi: 3.0.3
+info:
+  title: Salva Bolsa API
+  version: 1.0.1
+  description: |
+    Contrato REST del backend de **Salva Bolsa v1.0**, plataforma hiperlocal para la liquidación de
+    mermas mediante bolsas sorpresa por categoría (zona piloto: Temuco y Padre Las Casas).
+    Trazado contra el SRS aprobado *SRS_Salva_Bolsa_IEEE830_v1.0* (03-10-2026).
+
+    ## Convenciones generales
+    - **Moneda:** CLP, enteros sin decimales (`integer`/`int64`).
+    - **Hora de referencia:** la hora del servidor en zona `America/Santiago` es la única válida para
+      retenciones, ventanas, límites de retiro, cortes de cierre y liquidaciones (RNF-07). Todas las
+      fechas se expresan en ISO 8601 con offset (p. ej. `2026-10-09T19:00:00-03:00`).
+    - **Roles:** `VECINO` y `COMERCIANTE`. No existe rol administrador en v1.0 (R-07).
+    - **Autenticación:** Bearer JWT en todas las rutas protegidas. Las rutas públicas declaran `security: []`;
+      si se envía un token inválido en una ruta pública se responde `401`.
+    - **Procesos automáticos** (RF-27, RF-28, RF-29) se exponen como endpoints internos `/internal/procesos/*`
+      protegidos con `X-Scheduler-Key`, para ser invocados por el planificador y en pruebas de Apidog.
+    - **Webhooks** de la pasarela (entorno de certificación) se modelan como `paths` (OpenAPI 3.0.3 no soporta
+      `webhooks`), autenticados mediante firma `X-Gateway-Signature` (RNF-17) y procesados de forma idempotente (RNF-22).
+
+    ## Idempotencia (`X-Idempotency-Key`)
+    Obligatoria en: agregar al carrito, iniciar pago, confirmar entrega y solicitar retiro de fondos.
+    Opcional en: publicar bolsas. Debe ser un UUID v4 generado por el cliente; vigencia de 24 h.
+    - Misma clave + mismo cuerpo: se devuelve la respuesta original con `X-Idempotency-Replayed: true`, sin segundo efecto.
+    - Misma clave + cuerpo distinto: `409 IDEMPOTENCY_KEY_REUTILIZADA`.
+
+    ## Estados (RF-26)
+    | Pedido (API) | Insignia SRS | Descripción |
+    |---|---|---|
+    | `RESERVADA` | En carrito | Bolsas retenidas máx. 10 min (o hasta el límite de retiro, lo que ocurra primero). |
+    | `CONFIRMADA` | Pagado · Pendiente de retiro | Confirmado con fondos retenidos (en custodia). |
+    | `RETIRADA` | Retirado | Retiro validado; 100 % liberado al comercio. |
+    | `EXPIRADA_NO_SHOW` | No retirado | Corte de cierre sin retiro; liquidación 70 % comercio / 30 % reembolso. |
+    | `CANCELADA_REEMBOLSADA` | Cancelado · Reembolsado | Pago tardío sin stock o en/después del límite de retiro; reembolso 100 %. |
+    | `ANULADA` | Anulado | Retención vencida sin pago o carrito cancelado por el vecino; sin cobro. |
+
+    Bolsa: `DISPONIBLE`, `RESERVADA`, `RETIRADA`, `EXPIRADA`, `DESPUBLICADA`.
+    Fondos: `EN_CUSTODIA`, `DISPONIBLE`, `EN_TRANSFERENCIA`, `TRANSFERIDO`, `REEMBOLSADO`.
+    Desde `CONFIRMADA` no existe transición a `ANULADA` ni a `CANCELADA_REEMBOLSADA` (R-08).
+
+    ## Catálogo de códigos de error (`ErrorResponse.code`)
+    | HTTP | Códigos |
+    |---|---|
+    | 400 | `VALIDACION_ESQUEMA` |
+    | 401 | `NO_AUTENTICADO`, `TOKEN_EXPIRADO`, `CREDENCIALES_INVALIDAS`, `FIRMA_INVALIDA`, `SCHEDULER_KEY_INVALIDA` |
+    | 403 | `ROL_NO_PERMITIDO`, `RECURSO_AJENO`, `PEDIDO_DE_OTRO_COMERCIO`, `SESION_YA_INICIADA` |
+    | 404 | `RECURSO_NO_ENCONTRADO`, `CREDENCIAL_NO_ENCONTRADA` |
+    | 409 | `STOCK_AGOTADO`, `VENTA_CERRADA`, `RETENCION_VENCIDA`, `FUERA_DE_PLAZO_RETIRO`, `CREDENCIAL_VENCIDA`, `CREDENCIAL_YA_USADA`, `PEDIDO_YA_RETIRADO`, `PEDIDO_RESUELTO`, `TRANSICION_NO_PERMITIDA`, `EMAIL_YA_REGISTRADO`, `RUT_YA_REGISTRADO`, `CAMBIO_RESTRINGIDO`, `RETIRO_FONDOS_EN_CURSO`, `ENLACE_YA_USADO`, `VALIDACION_EXPIRADA`, `IDEMPOTENCY_KEY_REUTILIZADA` |
+    | 422 | `DESCUENTO_INSUFICIENTE`, `VENTANA_POSTERIOR_AL_CIERRE`, `VENTANA_INVALIDA`, `DECLARACION_SANITARIA_REQUERIDA`, `LIMITE_RETENCIONES_ALCANZADO`, `CONDICIONES_NO_ACEPTADAS`, `VENTANA_NO_INICIADA`, `SALDO_INSUFICIENTE`, `SIN_CUENTA_ABONO`, `FUERA_DE_ZONA_PILOTO`, `UBICACION_REQUERIDA`, `DIRECCION_NO_ENCONTRADA`, `RUT_INVALIDO`, `CREDENCIAL_HABILITANTE_INVALIDA`, `PASSWORD_NO_CUMPLE`, `TERMINOS_NO_ACEPTADOS`, `ENLACE_EXPIRADO`, `HORARIO_POSTERIOR_AL_CIERRE`, `SIN_BOLSAS_DISPONIBLES` |
+    | 423 | `CUENTA_BLOQUEADA` (5 intentos fallidos, 15 min; RNF-12) |
+    | 429 | `VALIDACION_BLOQUEADA` (10 validaciones fallidas en 5 min, 15 min; RNF-15) |
+    | 503 | `PASARELA_NO_DISPONIBLE` (RNF-27) |
+
+    ## Fuera de alcance v1.0 (sin endpoints)
+    Rol administrador, reclamos o disputas, cancelación de compras pagadas, datos bancarios del vecino,
+    comisiones (0 %), despacho, inventario por ítem, calificaciones y mensajería.
+  contact:
+    name: Equipo Salva Bolsa · ICC733-1 Proyecto de Investigación e Innovación · Universidad de La Frontera
+    email: j.contreras26@ufromail.cl
+    url: https://www.ufro.cl
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Entorno local de desarrollo
+  - url: https://sandbox.salvabolsa.cl/api/v1
+    description: Sandbox de pruebas (pasarela en entorno de certificación, sin dinero real; RNF-42)
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+    description: Registro, autenticación, recuperación de contraseña y perfil del vecino (RF-01 a RF-05, RF-24).
+  - name: Comercios
+    description: Perfil del local y cuenta de abono (RF-06).
+  - name: Bolsas
+    description: Plantillas, publicación, gestión, descubrimiento hiperlocal y expiración de bolsas (RF-07 a RF-11, RF-16 a RF-19, RF-29).
+  - name: Reservas y Pagos
+    description: Carrito con retención de 10 minutos, pago por pasarela, webhooks de pago, pedidos del vecino y liberación de retenciones (RF-20, RF-21, RF-23, RF-27, RF-30).
+  - name: Retiros
+    description: Credencial dinámica QR con código de respaldo de 6 dígitos, validación de retiro y cierre con liquidación No retiro 70/30 (RF-13, RF-22, RF-28).
+  - name: Finanzas
+    description: Resumen semanal, saldo, movimientos y retiro de fondos a demanda (RF-12, RF-14, RF-15).
+
+paths:
+  # ===================================================================
+  # AUTH
+  # ===================================================================
+  /auth/registro/vecino:
+    post:
+      tags: [Auth]
+      operationId: registrarVecino
+      summary: Registrar cuenta de vecino
+      description: |
+        **RF-01.** Crea una cuenta de vecino en estado `PENDIENTE_VERIFICACION` y envía un correo de verificación.
+        Reglas: correo único y válido; teléfono `+569XXXXXXXX`; contraseña ≥ 8 caracteres con letras y números;
+        comuna `TEMUCO` o `PADRE_LAS_CASAS`; aceptación obligatoria de términos y política de privacidad.
+        Precondición: no existe sesión iniciada (si se envía un token válido responde `403 SESION_YA_INICIADA`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistroVecinoRequest'
+      responses:
+        '201':
+          description: Cuenta creada, pendiente de verificación de correo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CuentaRegistrada'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: El correo ya está registrado (RF-01 A1).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: EMAIL_YA_REGISTRADO
+                message: El correo ya está registrado
+                details:
+                  - campo: email
+                    motivo: Ya existe una cuenta con este correo
+                    valor: camila.rojas@gmail.com
+                timestamp: '2026-10-09T18:12:03-03:00'
+        '422':
+          description: Regla de negocio incumplida (comuna fuera de zona piloto, contraseña débil, términos no aceptados).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                fueraDeZona:
+                  summary: Comuna fuera de la zona piloto
+                  value:
+                    code: FUERA_DE_ZONA_PILOTO
+                    message: Salva Bolsa opera solo en Temuco y Padre Las Casas
+                    details:
+                      - campo: comuna
+                        motivo: Comuna no habilitada
+                        valor: VILLARRICA
+                    timestamp: '2026-10-09T18:12:03-03:00'
+                passwordDebil:
+                  summary: Contraseña no cumple reglas
+                  value:
+                    code: PASSWORD_NO_CUMPLE
+                    message: La contraseña debe tener al menos 8 caracteres con letras y números
+                    details:
+                      - campo: password
+                        motivo: Sin dígitos
+                        valor: '********'
+                    timestamp: '2026-10-09T18:12:03-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/registro/comercio:
+    post:
+      tags: [Auth]
+      operationId: registrarComercio
+      summary: Registrar y habilitar cuenta de comercio
+      description: |
+        **RF-02.** Alta automática (sin intervención manual) de un comercio formal de la zona piloto.
+        Validaciones sintéticas: RUT comercial con dígito verificador módulo 11 y único por cuenta; credencial
+        comercial habilitante (p. ej. patente) según reglas configurables (RNF-29); dirección geolocalizada
+        dentro de Temuco o Padre Las Casas; horario habitual que termina a más tardar a la hora de cierre.
+        Si todo es válido, la cuenta queda `ACTIVA` y se envía correo de bienvenida.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistroComercioRequest'
+      responses:
+        '201':
+          description: Comercio habilitado en estado ACTIVA con local geolocalizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComercioRegistrado'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: RUT comercial o correo ya registrados (RF-02 A2).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: RUT_YA_REGISTRADO
+                message: Este RUT ya tiene una cuenta
+                details:
+                  - campo: rutComercial
+                    motivo: RUT con cuenta existente
+                    valor: 76543210-3
+                timestamp: '2026-10-09T10:05:00-03:00'
+        '422':
+          description: RUT inválido, credencial habilitante inválida, dirección fuera de zona o no encontrada, horario posterior al cierre.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                rutInvalido:
+                  summary: Dígito verificador incorrecto (A1)
+                  value:
+                    code: RUT_INVALIDO
+                    message: RUT inválido
+                    details:
+                      - campo: rutComercial
+                        motivo: Dígito verificador no coincide (módulo 11)
+                        valor: 76543210-9
+                    timestamp: '2026-10-09T10:05:00-03:00'
+                credencialInvalida:
+                  summary: Credencial habilitante con formato inválido (A3)
+                  value:
+                    code: CREDENCIAL_HABILITANTE_INVALIDA
+                    message: La credencial comercial no cumple el formato requerido
+                    details:
+                      - campo: credencialHabilitante.numero
+                        motivo: Debe tener entre 6 y 12 dígitos
+                        valor: AB-12
+                    timestamp: '2026-10-09T10:05:00-03:00'
+                fueraDeZona:
+                  summary: Dirección fuera de la zona piloto (A4)
+                  value:
+                    code: FUERA_DE_ZONA_PILOTO
+                    message: Salva Bolsa opera solo en Temuco y Padre Las Casas
+                    details:
+                      - campo: local.direccion
+                        motivo: Comuna geolocalizada fuera de zona
+                        valor: Lautaro
+                    timestamp: '2026-10-09T10:05:00-03:00'
+                direccionNoEncontrada:
+                  summary: Dirección no encontrada (A5)
+                  value:
+                    code: DIRECCION_NO_ENCONTRADA
+                    message: No pudimos ubicar la dirección; corrígela e inténtalo nuevamente
+                    details:
+                      - campo: local.direccion
+                        motivo: Sin resultados de geolocalización
+                        valor: Calle Inexistente 0000
+                    timestamp: '2026-10-09T10:05:00-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/verificacion-email/confirmar:
+    post:
+      tags: [Auth]
+      operationId: confirmarVerificacionEmail
+      summary: Confirmar verificación de correo
+      description: |
+        **RF-01 paso 6 / RF-05 A1.** Consume el token del enlace de verificación. La cuenta pasa a `ACTIVA`
+        (o el nuevo correo reemplaza al anterior si es un cambio de correo).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenEnlaceRequest'
+      responses:
+        '200':
+          description: Correo verificado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CuentaRegistrada'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: El enlace ya fue usado (RF-01 A3).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                enlaceYaUsado:
+                  value:
+                    code: ENLACE_YA_USADO
+                    message: Este enlace ya fue utilizado; solicita uno nuevo
+                    details: []
+                    timestamp: '2026-10-09T18:20:00-03:00'
+                emailYaRegistrado:
+                  value:
+                    code: EMAIL_YA_REGISTRADO
+                    message: El correo ya está registrado
+                    details: []
+                    timestamp: '2026-10-09T18:20:00-03:00'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/verificacion-email/reenviar:
+    post:
+      tags: [Auth]
+      operationId: reenviarVerificacionEmail
+      summary: Reenviar correo de verificación
+      description: '**RF-01 A3.** Solicita un nuevo envío del correo de verificación. La respuesta es genérica exista o no el correo.'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailRequest'
+      responses:
+        '202':
+          description: Solicitud aceptada (mensaje genérico).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MensajeGenerico'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: iniciarSesion
+      summary: Iniciar sesión
+      description: |
+        **RF-03.** Autentica con correo y contraseña y entrega un JWT con el rol (`VECINO` → Descubrir,
+        `COMERCIANTE` → Resumen). Ante credenciales inválidas el mensaje es genérico. Tras 5 intentos
+        fallidos consecutivos la cuenta se bloquea 15 minutos (RNF-12). Expiración por inactividad:
+        30 min vecino / 12 h comercio (RNF-19).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Sesión iniciada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Correo o contraseña incorrectos (RF-03 A1).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: CREDENCIALES_INVALIDAS
+                message: Correo o contraseña incorrectos
+                details: []
+                timestamp: '2026-10-09T18:30:00-03:00'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '423':
+          $ref: '#/components/responses/Locked'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: renovarSesion
+      summary: Renovar token de acceso
+      description: Soporte de la expiración por inactividad (RNF-19). Entrega un nuevo access token si el refresh token sigue vigente.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Token renovado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: cerrarSesion
+      summary: Cerrar sesión
+      description: '**RF-03 paso 5.** Invalida la sesión y el refresh token en el servidor.'
+      responses:
+        '204':
+          description: Sesión cerrada.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/password/recuperacion:
+    post:
+      tags: [Auth]
+      operationId: solicitarRecuperacionPassword
+      summary: Solicitar recuperación de contraseña
+      description: '**RF-04.** Envía un enlace de un solo uso con vigencia de 30 minutos. El mensaje es el mismo exista o no el correo.'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailRequest'
+      responses:
+        '202':
+          description: Solicitud aceptada (mensaje genérico).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MensajeGenerico'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /auth/password/restablecer:
+    post:
+      tags: [Auth]
+      operationId: restablecerPassword
+      summary: Restablecer contraseña
+      description: '**RF-04 pasos 4-5.** Reemplaza la contraseña y cierra todas las sesiones abiertas de la cuenta.'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestablecerPasswordRequest'
+      responses:
+        '204':
+          description: Contraseña reemplazada y sesiones previas cerradas.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Enlace ya utilizado (RF-04 A1).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: ENLACE_YA_USADO
+                message: El enlace expiró o ya fue utilizado; solicita otro
+                details: []
+                timestamp: '2026-10-09T18:40:00-03:00'
+        '422':
+          description: Enlace vencido (más de 30 min) o contraseña que no cumple las reglas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: ENLACE_EXPIRADO
+                message: El enlace expiró
+                details:
+                  - campo: token
+                    motivo: Emitido hace más de 30 minutos
+                    valor: rst_4f1c...
+                timestamp: '2026-10-09T18:40:00-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /vecinos/me:
+    get:
+      tags: [Auth]
+      operationId: obtenerPerfilVecino
+      summary: Obtener perfil del vecino
+      description: '**RF-05.** Rol requerido: `VECINO`. No incluye datos bancarios (D-22).'
+      responses:
+        '200':
+          description: Perfil del vecino.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilVecino'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    patch:
+      tags: [Auth]
+      operationId: actualizarPerfilVecino
+      summary: Actualizar perfil y preferencias del vecino
+      description: |
+        **RF-05.** Edita nombre, teléfono, correo (queda pendiente hasta nueva verificación, A1), comuna o barrio
+        de búsqueda (solo zona piloto, A2), anticipación del recordatorio y canales de notificación.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActualizarPerfilVecinoRequest'
+      responses:
+        '200':
+          description: Perfil actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilVecino'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: El nuevo correo ya pertenece a otra cuenta.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: EMAIL_YA_REGISTRADO
+                message: El correo ya está registrado
+                details:
+                  - campo: email
+                    motivo: Correo en uso
+                    valor: otro@gmail.com
+                timestamp: '2026-10-09T18:45:00-03:00'
+        '422':
+          description: Comuna fuera de la zona piloto u opción de recordatorio no habilitada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: FUERA_DE_ZONA_PILOTO
+                message: Salva Bolsa opera solo en Temuco y Padre Las Casas
+                details:
+                  - campo: comuna
+                    motivo: Comuna no habilitada
+                    valor: ANGOL
+                timestamp: '2026-10-09T18:45:00-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /vecinos/me/metricas:
+    get:
+      tags: [Auth]
+      operationId: obtenerMetricasVecino
+      summary: Consultar métricas personales
+      description: |
+        **RF-24.** Bolsas rescatadas = bolsas de pedidos `RETIRADA`. Ahorro acumulado = Σ(valor mínimo − precio)
+        de esas bolsas. Pedidos `EXPIRADA_NO_SHOW`, `ANULADA` o `CANCELADA_REEMBOLSADA` no suman.
+      responses:
+        '200':
+          description: Métricas del vecino.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricasVecino'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ===================================================================
+  # COMERCIOS
+  # ===================================================================
+  /comercios/me:
+    get:
+      tags: [Comercios]
+      operationId: obtenerPerfilLocal
+      summary: Obtener perfil del local
+      description: '**RF-06.** Rol requerido: `COMERCIANTE`. La cuenta de abono se muestra enmascarada (últimos 4 dígitos).'
+      responses:
+        '200':
+          description: Perfil del local.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilLocal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    patch:
+      tags: [Comercios]
+      operationId: actualizarPerfilLocal
+      summary: Actualizar perfil del local
+      description: |
+        **RF-06.** Edita nombre, dirección (se re-geolocaliza; debe permanecer en zona piloto), teléfono, hora de
+        cierre y horario habitual (debe terminar a más tardar al cierre). La dirección y la hora de cierre **no**
+        pueden cambiarse con pedidos `CONFIRMADA` pendientes de retiro o con un retiro de fondos `EN_TRANSFERENCIA` (A1).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActualizarPerfilLocalRequest'
+      responses:
+        '200':
+          description: Perfil actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilLocal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Cambio restringido por pedidos pendientes o retiro de fondos en curso (RF-06 A1).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: CAMBIO_RESTRINGIDO
+                message: No puedes cambiar la hora de cierre mientras tengas pedidos pendientes de retiro
+                details:
+                  - campo: horaCierre
+                    motivo: 2 pedidos CONFIRMADA pendientes de retiro
+                    valor: '20:30'
+                timestamp: '2026-10-09T17:00:00-03:00'
+        '422':
+          description: Horario habitual posterior al cierre (A2), dirección fuera de zona o no encontrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: HORARIO_POSTERIOR_AL_CIERRE
+                message: El horario habitual debe terminar a más tardar a la hora de cierre (21:00)
+                details:
+                  - campo: horarioHabitualRetiro.fin
+                    motivo: Posterior a la hora de cierre
+                    valor: '21:30'
+                timestamp: '2026-10-09T17:00:00-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/cuenta-abono:
+    put:
+      tags: [Comercios]
+      operationId: registrarCuentaAbono
+      summary: Registrar o reemplazar cuenta de abono
+      description: |
+        **RF-06 / RNF-13.** Registra la cuenta bancaria del comercio para transferencias (RF-15). Se cifra en reposo
+        y la respuesta la devuelve enmascarada. No puede cambiarse con pedidos pendientes de retiro ni con un
+        retiro de fondos en curso.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CuentaAbonoRequest'
+      responses:
+        '200':
+          description: Cuenta de abono registrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CuentaAbonoEnmascarada'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Cambio restringido por retiro de fondos en curso o pedidos pendientes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: CAMBIO_RESTRINGIDO
+                message: No puedes cambiar la cuenta de abono mientras hay un retiro de fondos en curso
+                details:
+                  - campo: cuentaAbono
+                    motivo: Retiro de fondos EN_TRANSFERENCIA
+                    valor: 3f6c1a2e-8d4b-4b8e-9a51-0c7d2e6f9b10
+                timestamp: '2026-10-09T17:05:00-03:00'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ===================================================================
+  # BOLSAS
+  # ===================================================================
+  /comercios/me/plantillas:
+    get:
+      tags: [Bolsas]
+      operationId: listarPlantillas
+      summary: Listar plantillas de bolsa
+      description: '**RF-07.** Lista las plantillas («Productos guardados») del comercio autenticado.'
+      parameters:
+        - name: incluirArchivadas
+          in: query
+          required: false
+          description: Incluye plantillas archivadas.
+          schema:
+            type: boolean
+            default: false
+            example: false
+      responses:
+        '200':
+          description: Lista de plantillas.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Plantilla'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Bolsas]
+      operationId: crearPlantilla
+      summary: Crear plantilla de bolsa
+      description: |
+        **RF-07.** Nombre ≤ 60, descripción del contenido posible ≤ 200, categoría de lista cerrada, alérgenos
+        obligatorios (se admite `SIN_ALERGENOS_DECLARADOS` como único valor) y valor de referencia > 0.
+        Guardar una plantilla **no** publica bolsas.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlantillaRequest'
+      responses:
+        '201':
+          description: Plantilla creada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plantilla'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/plantillas/{plantillaId}:
+    parameters:
+      - $ref: '#/components/parameters/PlantillaId'
+    get:
+      tags: [Bolsas]
+      operationId: obtenerPlantilla
+      summary: Obtener plantilla de bolsa
+      description: '**RF-07.** Detalle de una plantilla propia.'
+      responses:
+        '200':
+          description: Plantilla.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plantilla'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      tags: [Bolsas]
+      operationId: editarPlantilla
+      summary: Editar plantilla de bolsa
+      description: '**RF-07.** Reemplaza los datos de la plantilla. No afecta publicaciones existentes.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlantillaRequest'
+      responses:
+        '200':
+          description: Plantilla actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plantilla'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: La plantilla está archivada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: TRANSICION_NO_PERMITIDA
+                message: No es posible editar una plantilla archivada
+                details: []
+                timestamp: '2026-10-09T12:00:00-03:00'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/plantillas/{plantillaId}/archivar:
+    parameters:
+      - $ref: '#/components/parameters/PlantillaId'
+    post:
+      tags: [Bolsas]
+      operationId: archivarPlantilla
+      summary: Archivar plantilla de bolsa
+      description: '**RF-07 A2.** La plantilla deja de mostrarse en la lista y en RF-08, sin afectar publicaciones existentes.'
+      responses:
+        '200':
+          description: Plantilla archivada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plantilla'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/publicaciones/previsualizacion:
+    post:
+      tags: [Bolsas]
+      operationId: previsualizarPublicacion
+      summary: Validar y previsualizar publicación (paso 1 de 2)
+      description: |
+        **RF-08.** Valida sin publicar: cantidad ≥ 1 (sin máximo); `precioRemate` > 0 y ≤ 50 % de
+        `valorMinimoGarantizado`; ventana en el día en curso, inicio < fin, fin > hora actual y fin ≤ hora de cierre.
+        Calcula `descuentoPorcentaje`, `ahorroMinimo`, `limiteRetiro` = min(fin + 15 min, hora de cierre) (RD-01)
+        y `totalPotencial` = cantidad × precio.
+        Ejemplo de aceptación: con valor mínimo $9.500, $4.800 se rechaza y $4.750 se acepta; con cierre 21:00 y
+        ventana 19:00–20:50 el límite de retiro es 21:00.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicacionBorrador'
+      responses:
+        '200':
+          description: Datos válidos; resumen calculado listo para el paso 2.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrevisualizacionPublicacion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/PublicacionInvalida'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/publicaciones:
+    get:
+      tags: [Bolsas]
+      operationId: listarPublicacionesComercio
+      summary: Listar publicaciones del comercio
+      description: |
+        **RF-11.** Lista las publicaciones con conteo de bolsas por estado, precio, ventana y, por cada pedido
+        `CONFIRMADA`, el nombre del vecino (para «Validar retiro»).
+      parameters:
+        - name: fecha
+          in: query
+          required: false
+          description: Día de publicación (America/Santiago). Por defecto, hoy.
+          schema:
+            type: string
+            format: date
+            example: '2026-10-09'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de publicaciones.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaPublicacionesComercio'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Bolsas]
+      operationId: publicarBolsas
+      summary: Publicar bolsas (paso 2 de 2)
+      description: |
+        **RF-09.** Re-valida todas las reglas de RF-08 y exige `declaracionSanitaria: true` (RNF-41). Crea N bolsas
+        `DISPONIBLE` visibles en Descubrir en < 30 s. Total = cantidad × precio (comisión 0 %).
+        Ejemplo: 4 bolsas de $2.990 → total $11.960. Admite `X-Idempotency-Key` para evitar publicaciones duplicadas.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicarBolsasRequest'
+      responses:
+        '201':
+          description: Bolsas publicadas («Tus N bolsas ya están publicadas»).
+          headers:
+            X-Idempotency-Replayed:
+              $ref: '#/components/headers/X-Idempotency-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicacionComercio'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/PublicacionInvalida'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/publicaciones/{publicacionId}:
+    parameters:
+      - $ref: '#/components/parameters/PublicacionId'
+    get:
+      tags: [Bolsas]
+      operationId: obtenerPublicacionComercio
+      summary: Obtener detalle de una publicación propia
+      description: '**RF-11.** Detalle con conteos por estado y pedidos confirmados asociados.'
+      responses:
+        '200':
+          description: Publicación.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicacionComercio'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/publicaciones/{publicacionId}/similar:
+    parameters:
+      - $ref: '#/components/parameters/PublicacionId'
+    get:
+      tags: [Bolsas]
+      operationId: obtenerBorradorSimilar
+      summary: Crear publicación similar (borrador prellenado)
+      description: |
+        **RF-10.** Devuelve un borrador del paso 1 con plantilla, cantidad, precio, valor mínimo y horario copiados
+        para hoy. No publica nada. Si el horario copiado ya terminó hoy, `horarioValido = false` (A1) y el cliente
+        debe solicitar uno nuevo antes de llamar a `previsualizarPublicacion`.
+      responses:
+        '200':
+          description: Borrador prellenado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BorradorSimilar'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/publicaciones/{publicacionId}/despublicar:
+    parameters:
+      - $ref: '#/components/parameters/PublicacionId'
+    post:
+      tags: [Bolsas]
+      operationId: despublicarBolsas
+      summary: Despublicar bolsas disponibles
+      description: |
+        **RF-11.** Solo bolsas `DISPONIBLE` pasan a `DESPUBLICADA`. Bolsas `RESERVADA` (en carrito o pagadas) no
+        pueden despublicarse ni cancelarse (D-13). Si la cantidad solicitada supera las disponibles, se limita a
+        las disponibles (A1). Ejemplo: 4 bolsas, 1 en carrito y 3 disponibles → máximo 3.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DespublicarRequest'
+      responses:
+        '200':
+          description: Bolsas despublicadas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DespublicarResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Ninguna bolsa disponible para despublicar (todas reservadas, retiradas o expiradas).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: TRANSICION_NO_PERMITIDA
+                message: No hay bolsas disponibles para despublicar
+                details:
+                  - campo: cantidad
+                    motivo: 0 bolsas en estado DISPONIBLE
+                    valor: '2'
+                timestamp: '2026-10-09T19:20:00-03:00'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /publicaciones/cercanas:
+    get:
+      tags: [Bolsas]
+      operationId: descubrirPublicacionesCercanas
+      summary: Descubrir bolsas cercanas (búsqueda hiperlocal)
+      description: |
+        **RF-16, RF-17, RF-18.** Consulta pública. Lista publicaciones de Temuco y Padre Las Casas con al menos una
+        bolsa `DISPONIBLE` y venta abierta (antes del fin exacto de la ventana), una tarjeta por publicación,
+        ordenadas por distancia. Las bolsas `RESERVADA` no cuentan como disponibles.
+        - Origen: `lat`/`lng` del dispositivo (permiso explícito); si no se envían, la comuna del perfil (con sesión)
+          o el parámetro `comuna` (A1). Sin ninguno → `422 UBICACION_REQUERIDA` (A2).
+        - Coordenadas fuera de la zona piloto → `422 FUERA_DE_ZONA_PILOTO`.
+        - `q`: coincidencia parcial con nombre del comercio o categoría, sin distinguir mayúsculas ni tildes (RF-17).
+        - `categorias`: una o más categorías; sin selección se muestran todas (RF-18).
+        - Sin resultados: `200` con `items: []` (A3).
+      security: []
+      parameters:
+        - name: lat
+          in: query
+          required: false
+          description: Latitud del dispositivo (WGS84).
+          schema:
+            type: number
+            format: double
+            minimum: -90
+            maximum: 90
+            example: -38.7359
+        - name: lng
+          in: query
+          required: false
+          description: Longitud del dispositivo (WGS84).
+          schema:
+            type: number
+            format: double
+            minimum: -180
+            maximum: 180
+            example: -72.5904
+        - name: comuna
+          in: query
+          required: false
+          description: Comuna de búsqueda cuando no hay coordenadas.
+          schema:
+            $ref: '#/components/schemas/Comuna'
+        - name: radioMetros
+          in: query
+          required: false
+          description: Radio máximo de búsqueda en metros, acotado a la zona piloto. Si se omite, se busca en toda la zona piloto.
+          schema:
+            type: integer
+            format: int32
+            minimum: 100
+            maximum: 30000
+            example: 3000
+        - name: q
+          in: query
+          required: false
+          description: Texto de búsqueda por comercio o categoría (RF-17).
+          schema:
+            type: string
+            maxLength: 60
+            example: aromos
+        - name: categorias
+          in: query
+          required: false
+          description: Filtro por una o más categorías (RF-18).
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/Categoria'
+            example: [LACTEOS, PANADERIA_PASTELERIA]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de publicaciones cercanas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaPublicacionesCercanas'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Ubicación fuera de la zona piloto o sin ubicación ni comuna.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                sinUbicacion:
+                  summary: Sin ubicación ni comuna registrada (RF-16 A2)
+                  value:
+                    code: UBICACION_REQUERIDA
+                    message: Elige una comuna de la zona piloto para ver bolsas cercanas
+                    details:
+                      - campo: comuna
+                        motivo: Sin coordenadas ni comuna de perfil
+                        valor: ''
+                    timestamp: '2026-10-09T18:50:00-03:00'
+                fueraDeZona:
+                  summary: Coordenadas fuera de la zona piloto
+                  value:
+                    code: FUERA_DE_ZONA_PILOTO
+                    message: Salva Bolsa opera solo en Temuco y Padre Las Casas
+                    details:
+                      - campo: lat,lng
+                        motivo: Punto fuera de la zona piloto
+                        valor: '-33.4489,-70.6693'
+                    timestamp: '2026-10-09T18:50:00-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /publicaciones/{publicacionId}:
+    parameters:
+      - $ref: '#/components/parameters/PublicacionId'
+    get:
+      tags: [Bolsas]
+      operationId: obtenerDetallePublicacion
+      summary: Consultar detalle de bolsa
+      description: |
+        **RF-19.** Consulta pública con la información previa a la compra (IU-06): contenido posible, alérgenos,
+        valor mínimo, precio, descuento, ahorro mínimo (= valor mínimo − precio), ventana, límite de retiro,
+        regla No retiro 70/30 y no cancelación tras el pago. Si la bolsa se agotó, `agregable = false` (A1).
+        Ejemplo: valor mínimo $9.500 y precio $2.990 → ahorro $6.510, descuento 69 %.
+        Se usan `lat` y `lng` si vienen ambos; si falta uno solo, se responde `400 VALIDACION_ESQUEMA`.
+        Sin coordenadas, se usa la comuna del perfil si hay sesión de vecino; si no hay, el parámetro `comuna`.
+        Si no hay ninguna ubicación, se responde `200` sin `distanciaMetros`.
+        El token es opcional, pero un token inválido da `401`.
+        Si la publicación está agotada o con venta cerrada, se responde `200` con `agregable = false`.
+      security: []
+      parameters:
+        - name: lat
+          in: query
+          required: false
+          description: Latitud para calcular distancia.
+          schema:
+            type: number
+            format: double
+            example: -38.7359
+        - name: lng
+          in: query
+          required: false
+          description: Longitud para calcular distancia.
+          schema:
+            type: number
+            format: double
+            example: -72.5904
+        - name: comuna
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Comuna'
+      responses:
+        '200':
+          description: Detalle de la publicación.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetallePublicacion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /internal/procesos/bolsas/expirar:
+    post:
+      tags: [Bolsas]
+      operationId: ejecutarExpiracionBolsas
+      summary: Proceso automático — expirar bolsas no vendidas
+      description: |
+        **RF-29 / RD-10.** Invocado por el planificador al fin exacto de cada ventana (≤ 1 min de desfase).
+        Las bolsas `DISPONIBLE` de publicaciones con ventana terminada pasan a `EXPIRADA` y salen de Descubrir.
+        Las bolsas `RESERVADA` en carrito siguen su retención; si luego se liberan, pasan a `EXPIRADA` sin volver a la venta.
+        Idempotente: una segunda ejecución no produce efectos adicionales.
+      security:
+        - schedulerKey: []
+      responses:
+        '200':
+          description: Resultado de la ejecución.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoExpiracionBolsas'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ===================================================================
+  # RESERVAS Y PAGOS
+  # ===================================================================
+  /vecinos/me/carrito:
+    get:
+      tags: [Reservas y Pagos]
+      operationId: obtenerCarrito
+      summary: Obtener carrito con retenciones vigentes
+      description: |
+        **RF-20 / IU-05.** Devuelve los pedidos `RESERVADA` (uno por comercio, RD-08), las bolsas retenidas sobre el
+        máximo de 3, la hora del servidor y el vencimiento de cada retención para la cuenta regresiva mm:ss.
+      responses:
+        '200':
+          description: Carrito del vecino.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Carrito'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Reservas y Pagos]
+      operationId: vaciarCarrito
+      summary: Cancelar carrito
+      description: |
+        **RF-20 A4.** Libera de inmediato todas las bolsas retenidas (vuelven a `DISPONIBLE`, o a `EXPIRADA` si la
+        ventana ya terminó) y los pedidos `RESERVADA` pasan a `ANULADA`. No afecta pedidos ya pagados.
+      responses:
+        '204':
+          description: Carrito vaciado.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Un pago del pedido ya fue confirmado (la liberación y la confirmación son excluyentes, RF-27).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: TRANSICION_NO_PERMITIDA
+                message: El pedido ya fue pagado y no puede cancelarse
+                details:
+                  - campo: pedidoId
+                    motivo: Estado actual CONFIRMADA
+                    valor: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+                timestamp: '2026-10-09T19:04:00-03:00'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /vecinos/me/carrito/items:
+    post:
+      tags: [Reservas y Pagos]
+      operationId: agregarAlCarrito
+      summary: Agregar bolsa al carrito y retenerla (paso 1 de 2)
+      description: |
+        **RF-20 / RF-30 / RD-04 / RD-07.** Toma atómicamente `cantidad` bolsas `DISPONIBLE` de la publicación,
+        las marca `RESERVADA` y crea o actualiza el pedido `RESERVADA` del comercio con número único.
+        - Máximo **3 bolsas retenidas** simultáneamente por vecino en espera de pago (conteo atómico).
+          El 4.º intento concurrente se rechaza con `422 LIMITE_RETENCIONES_ALCANZADO` (A1).
+        - Retención: `retencionExpiraEn = min(ahora + 10 min, limiteRetiro)` medido por el servidor.
+          Al vencer sin pago se aplica RF-27 (pedido `ANULADA`).
+        - Solo hasta el fin exacto de la ventana; después → `409 VENTA_CERRADA` (A3).
+        - Si otro vecino tomó la última bolsa → `409 STOCK_AGOTADO` (A2). Con 50 solicitudes simultáneas sobre 1 bolsa se crea un solo pedido.
+        Requiere `X-Idempotency-Key` (reintentos de red no generan retenciones duplicadas).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgregarItemCarritoRequest'
+      responses:
+        '201':
+          description: Bolsa(s) retenidas; se devuelve el carrito actualizado con la cuenta regresiva.
+          headers:
+            X-Idempotency-Replayed:
+              $ref: '#/components/headers/X-Idempotency-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Carrito'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Conflicto de stock/concurrencia o venta cerrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                stockAgotado:
+                  summary: Otra persona tomó la última bolsa (RF-20 A2)
+                  value:
+                    code: STOCK_AGOTADO
+                    message: Esta bolsa ya no está disponible
+                    details:
+                      - campo: publicacionId
+                        motivo: 0 bolsas DISPONIBLE
+                        valor: 5c8e2a10-7b3d-4f9e-a6c1-2d4b8e0f1a37
+                    timestamp: '2026-10-09T19:02:11-03:00'
+                ventaCerrada:
+                  summary: Fin de la ventana alcanzado (RF-20 A3)
+                  value:
+                    code: VENTA_CERRADA
+                    message: La venta de esta publicación ya cerró
+                    details:
+                      - campo: ventana.fin
+                        motivo: Hora del servidor posterior al fin de la ventana
+                        valor: '2026-10-09T20:15:00-03:00'
+                    timestamp: '2026-10-09T20:15:02-03:00'
+                idempotencia:
+                  summary: Clave de idempotencia reutilizada con otro cuerpo
+                  value:
+                    code: IDEMPOTENCY_KEY_REUTILIZADA
+                    message: La clave de idempotencia ya se usó con una solicitud distinta
+                    details:
+                      - campo: X-Idempotency-Key
+                        motivo: Cuerpo distinto al original
+                        valor: 0f8b6a3c-2d1e-4c5b-9a7f-6e5d4c3b2a10
+                    timestamp: '2026-10-09T19:02:11-03:00'
+        '422':
+          description: Máximo de 3 bolsas retenidas alcanzado (RF-20 A1).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: LIMITE_RETENCIONES_ALCANZADO
+                message: Ya tienes 3 bolsas retenidas; paga o libera una para continuar
+                details:
+                  - campo: cantidad
+                    motivo: Retenidas 3 de 3
+                    valor: '1'
+                timestamp: '2026-10-09T19:02:11-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /vecinos/me/carrito/items/{itemId}:
+    parameters:
+      - $ref: '#/components/parameters/ItemId'
+    delete:
+      tags: [Reservas y Pagos]
+      operationId: quitarDelCarrito
+      summary: Quitar bolsa del carrito
+      description: |
+        **RF-20 A4.** Libera la bolsa de inmediato (`DISPONIBLE`, o `EXPIRADA` si la ventana terminó; RD-10).
+        Si el pedido queda sin bolsas, pasa a `ANULADA`.
+      responses:
+        '200':
+          description: Carrito actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Carrito'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /vecinos/me/pedidos/{pedidoId}/pago:
+    parameters:
+      - $ref: '#/components/parameters/PedidoId'
+    post:
+      tags: [Reservas y Pagos]
+      operationId: iniciarPago
+      summary: Iniciar pago del pedido en la pasarela (paso 2 de 2)
+      description: |
+        **RF-21 / RNF-40.** Crea una sesión de pago en la pasarela (entorno de certificación) por el total del pedido
+        `RESERVADA`. La sesión vence a más tardar cuando vence la retención (`expiraEn ≤ retencionExpiraEn`).
+        Requiere aceptación explícita de las condiciones previas a la compra (precio, valor mínimo, alérgenos,
+        contenido sorpresa, ventana y límite de retiro, corte de cierre con No retiro 70/30 y descarte, sin
+        cancelación tras el pago).
+        El pago **solo** se confirma vía webhook firmado (`recibirEventoPago`). Tras un rechazo con retención vigente
+        (A1) puede invocarse nuevamente con una nueva `X-Idempotency-Key`.
+        Si la pasarela no responde → `503 PASARELA_NO_DISPONIBLE` y no se inicia el pago (A5, RNF-27).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IniciarPagoRequest'
+      responses:
+        '201':
+          description: Sesión de pago creada; redirigir al vecino a `urlPago`.
+          headers:
+            X-Idempotency-Replayed:
+              $ref: '#/components/headers/X-Idempotency-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesionPago'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Retención vencida (10 min o límite de retiro) o pedido en un estado que no admite pago.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                retencionVencida:
+                  summary: La retención de 10 minutos venció
+                  value:
+                    code: RETENCION_VENCIDA
+                    message: Tu retención venció y las bolsas volvieron a la venta
+                    details:
+                      - campo: retencionExpiraEn
+                        motivo: Vencida según hora del servidor
+                        valor: '2026-10-09T19:12:00-03:00'
+                    timestamp: '2026-10-09T19:12:04-03:00'
+                estadoInvalido:
+                  summary: Pedido ya pagado o anulado
+                  value:
+                    code: TRANSICION_NO_PERMITIDA
+                    message: El pedido no está en carrito
+                    details:
+                      - campo: estado
+                        motivo: Estado actual ANULADA
+                        valor: ANULADA
+                    timestamp: '2026-10-09T19:12:04-03:00'
+        '422':
+          description: Condiciones previas a la compra no aceptadas (RNF-40).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: CONDICIONES_NO_ACEPTADAS
+                message: Debes aceptar las condiciones de compra para continuar
+                details:
+                  - campo: aceptaciones.reglaNoRetiro7030
+                    motivo: Debe ser true
+                    valor: 'false'
+                timestamp: '2026-10-09T19:05:00-03:00'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /vecinos/me/pedidos:
+    get:
+      tags: [Reservas y Pagos]
+      operationId: listarMisRescates
+      summary: Consultar mis rescates
+      description: |
+        **RF-23.** Activos: `RESERVADA` (con cuenta regresiva) y `CONFIRMADA` (con acceso a la credencial).
+        Historial: `RETIRADA`, `EXPIRADA_NO_SHOW` (con 30 % reembolsado), `ANULADA` y `CANCELADA_REEMBOLSADA`
+        (con 100 % reembolsado). Orden del más reciente al más antiguo.
+      parameters:
+        - name: grupo
+          in: query
+          required: false
+          description: Filtra por pedidos activos o historial.
+          schema:
+            type: string
+            enum: [ACTIVOS, HISTORIAL, TODOS]
+            default: TODOS
+            example: ACTIVOS
+        - name: estado
+          in: query
+          required: false
+          description: Filtra por uno o más estados de pedido.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/EstadoPedido'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de pedidos del vecino.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaPedidos'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /vecinos/me/pedidos/{pedidoId}:
+    parameters:
+      - $ref: '#/components/parameters/PedidoId'
+    get:
+      tags: [Reservas y Pagos]
+      operationId: obtenerPedidoVecino
+      summary: Obtener detalle de un pedido propio
+      description: |
+        **RF-21 / RF-23 / RF-28.** Incluye estado del pago (y si fue tardío), estado de fondos, reembolsos y, si
+        corresponde, la liquidación No retiro 70/30. Un vecino solo accede a sus pedidos (RNF-11).
+      responses:
+        '200':
+          description: Pedido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pedido'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /webhooks/pasarela/pagos:
+    post:
+      tags: [Reservas y Pagos]
+      operationId: recibirEventoPago
+      summary: Webhook — eventos de pago y reembolso de la pasarela
+      description: |
+        **RF-21 / RF-28 / RNF-17 / RNF-22 / RD-05 / RD-06.** Endpoint servidor-a-servidor. Se rechaza todo evento
+        sin firma válida (`401 FIRMA_INVALIDA`). Los eventos repetidos (mismo `eventId`) responden `200` con
+        `resultado: DUPLICADO_IGNORADO` sin segundo efecto.
+
+        **Fallback determinista de `PAGO_APROBADO`:**
+        1. Pedido `RESERVADA` con retención vigente → `CONFIRMADA`, fondos `EN_CUSTODIA`, emisión de credencial
+           (RF-22) y notificación (`efecto: PEDIDO_CONFIRMADO`).
+        2. **Pago tardío** (retención ya vencida, pedido `ANULADA`) y hora < límite de retiro → verificación atómica de
+           **todas** las bolsas del pedido: si siguen libres se toman y el pedido pasa a `CONFIRMADA`
+           (`efecto: PAGO_TARDIO_CONSOLIDADO`); si falta alguna, `CANCELADA_REEMBOLSADA` con reembolso **100 %**
+           al medio de pago original (`efecto: PAGO_TARDIO_REEMBOLSO_TOTAL`).
+        3. Pago tardío en o después del límite de retiro → siempre `CANCELADA_REEMBOLSADA` con reembolso 100 %.
+
+        Otros eventos: `PAGO_RECHAZADO` (se permite reintentar si la retención sigue vigente), `SESION_VENCIDA`,
+        `REEMBOLSO_COMPLETADO` (fondos `REEMBOLSADO`) y `REEMBOLSO_FALLIDO` (reintento cada 15 min durante 24 h, RNF-23,
+        sin alterar el estado del pedido).
+        La pasarela debe recibir `2xx` para eventos de negocio procesados; los `4xx` indican eventos inválidos.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/GatewaySignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEventoPago'
+            examples:
+              pagoAprobado:
+                summary: Pago aprobado dentro de la retención
+                value:
+                  eventId: evt_01JAB7K2M9Q4X8T6P3N5R1W0YZ
+                  tipo: PAGO_APROBADO
+                  ocurridoEn: '2026-10-09T19:06:40-03:00'
+                  sesionPagoId: ps_7f3a9c21e4b8
+                  transaccionId: tx_a1b2c3d4e5f6
+                  numeroPedido: P-20261009-0184
+                  monto: 2990
+                  moneda: CLP
+              pagoTardio:
+                summary: Pago aprobado 30 s después de vencida la retención
+                value:
+                  eventId: evt_01JAB7P0Z3V6Y9C2D5F8G1H4JK
+                  tipo: PAGO_APROBADO
+                  ocurridoEn: '2026-10-09T19:12:30-03:00'
+                  sesionPagoId: ps_7f3a9c21e4b8
+                  transaccionId: tx_a1b2c3d4e5f6
+                  numeroPedido: P-20261009-0184
+                  monto: 2990
+                  moneda: CLP
+              reembolsoCompletado:
+                summary: Reembolso 30 % No retiro completado
+                value:
+                  eventId: evt_01JABA3R7T0U3W6X9Z2B5C8D1E
+                  tipo: REEMBOLSO_COMPLETADO
+                  ocurridoEn: '2026-10-09T21:03:10-03:00'
+                  sesionPagoId: ps_7f3a9c21e4b8
+                  transaccionId: tx_a1b2c3d4e5f6
+                  reembolsoId: rf_5e6f7a8b9c0d
+                  numeroPedido: P-20261009-0184
+                  monto: 897
+                  moneda: CLP
+      responses:
+        '200':
+          description: Evento procesado (o duplicado ignorado).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookAck'
+              examples:
+                confirmado:
+                  summary: Pedido confirmado
+                  value:
+                    eventId: evt_01JAB7K2M9Q4X8T6P3N5R1W0YZ
+                    resultado: PROCESADO
+                    efecto: PEDIDO_CONFIRMADO
+                    pedidoId: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+                    estadoPedido: CONFIRMADA
+                    procesadoEn: '2026-10-09T19:06:41-03:00'
+                tardioReembolsado:
+                  summary: Pago tardío sin stock → reembolso 100 %
+                  value:
+                    eventId: evt_01JAB7P0Z3V6Y9C2D5F8G1H4JK
+                    resultado: PROCESADO
+                    efecto: PAGO_TARDIO_REEMBOLSO_TOTAL
+                    pedidoId: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+                    estadoPedido: CANCELADA_REEMBOLSADA
+                    procesadoEn: '2026-10-09T19:12:31-03:00'
+                duplicado:
+                  summary: Evento repetido
+                  value:
+                    eventId: evt_01JAB7K2M9Q4X8T6P3N5R1W0YZ
+                    resultado: DUPLICADO_IGNORADO
+                    efecto: SIN_EFECTO
+                    pedidoId: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+                    estadoPedido: CONFIRMADA
+                    procesadoEn: '2026-10-09T19:07:02-03:00'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Firma del proveedor ausente o inválida (RNF-17).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: FIRMA_INVALIDA
+                message: Firma del evento inválida
+                details:
+                  - campo: X-Gateway-Signature
+                    motivo: HMAC no coincide
+                    valor: t=1760047600,v1=3b1f...
+                timestamp: '2026-10-09T19:06:41-03:00'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Sesión de pago o pedido desconocido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: RECURSO_NO_ENCONTRADO
+                message: No existe una sesión de pago con ese identificador
+                details:
+                  - campo: sesionPagoId
+                    motivo: Desconocida
+                    valor: ps_000000000000
+                timestamp: '2026-10-09T19:06:41-03:00'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Monto o moneda del evento no coinciden con el pedido (RNF-21).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: VALIDACION_ESQUEMA
+                message: El monto del evento no coincide con el total del pedido
+                details:
+                  - campo: monto
+                    motivo: Esperado 2990
+                    valor: '2900'
+                timestamp: '2026-10-09T19:06:41-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /internal/procesos/retenciones/liberar:
+    post:
+      tags: [Reservas y Pagos]
+      operationId: ejecutarLiberacionRetenciones
+      summary: Proceso automático — liberar retenciones vencidas (10 min)
+      description: |
+        **RF-27 / RD-04 / RD-10.** Invocado por el planificador (liberación ≤ 30 s tras el vencimiento, RNF-07).
+        Para cada pedido `RESERVADA` con `retencionExpiraEn` ≤ ahora, verifica atómicamente que no exista pago
+        confirmado; lo marca `ANULADA` y libera sus bolsas a `DISPONIBLE`, o a `EXPIRADA` si la ventana terminó.
+        Si el pago se confirmó antes, no se libera (A1). Un pago confirmado después se trata como pago tardío.
+        Ejemplo: retención iniciada 19:00:00 sin pago se libera entre 19:10:00 y 19:10:30.
+      security:
+        - schedulerKey: []
+      responses:
+        '200':
+          description: Resultado de la ejecución.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoLiberacionRetenciones'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ===================================================================
+  # RETIROS
+  # ===================================================================
+  /vecinos/me/pedidos/{pedidoId}/credencial:
+    parameters:
+      - $ref: '#/components/parameters/PedidoId'
+    get:
+      tags: [Retiros]
+      operationId: obtenerCredencialRetiro
+      summary: Obtener credencial dinámica de retiro (QR + código de respaldo)
+      description: |
+        **RF-22 / RD-09 / RNF-14 a RNF-16.** Solo para pedidos `CONFIRMADA`. Devuelve la credencial vigente: token
+        QR firmado ligado al pedido y al comercio, con vigencia de **3 horas**, y su **código numérico de respaldo de
+        6 dígitos**, que comparte vigencia y se renueva junto a ella. Si la vigente venció, el servidor la rota y
+        entrega una nueva (la anterior queda inválida).
+        La app móvil la almacena cifrada para mostrarla **sin conexión** mientras esté vigente; si
+        `venceAntesDelLimiteRetiro = true`, debe avisar al vecino que se conecte para renovarla.
+        Si el pedido ya está resuelto (`RETIRADA` o `EXPIRADA_NO_SHOW`) → `409 PEDIDO_RESUELTO` y la app debe
+        eliminar la copia local (A3). La credencial no es un medio de pago.
+      responses:
+        '200':
+          description: Credencial vigente.
+          headers:
+            Cache-Control:
+              description: La credencial no debe almacenarse en cachés intermedias.
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredencialRetiro'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Pedido resuelto o sin pago confirmado; no hay credencial disponible.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: PEDIDO_RESUELTO
+                message: Este pedido ya fue resuelto; elimina la credencial del dispositivo
+                details:
+                  - campo: estado
+                    motivo: Estado actual RETIRADA
+                    valor: RETIRADA
+                timestamp: '2026-10-09T20:06:00-03:00'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/validaciones-retiro:
+    post:
+      tags: [Retiros]
+      operationId: verificarCredencialRetiro
+      summary: Verificar credencial de retiro (QR o código de respaldo de 6 dígitos)
+      description: |
+        **RF-13 pasos 1-4 / RNF-14 / RNF-15.** El comerciante envía el token escaneado (`metodo: QR`) o, si la cámara
+        no lee el QR o no hay permiso, el **código de respaldo de 6 dígitos** (`metodo: CODIGO_RESPALDO`, A1).
+        El sistema verifica autenticidad, vigencia, pertenencia al comercio autenticado, estado `CONFIRMADA` y horario
+        (hora del servidor entre el inicio de la ventana y el límite de retiro). Si es válida, devuelve los datos del
+        pedido y un `validacionId` de corta vida para confirmar la entrega. **No libera fondos.**
+        Cada intento fallido suma al contador: 10 fallos en 5 min bloquean la validación del comercio 15 min (A7).
+        Errores: vencida (A2) `409 CREDENCIAL_VENCIDA`; otro comercio (A3) `403 PEDIDO_DE_OTRO_COMERCIO`;
+        ya retirado (A4) `409 PEDIDO_YA_RETIRADO`; antes de la ventana (A5) `422 VENTANA_NO_INICIADA`;
+        después del límite (A6) `409 FUERA_DE_PLAZO_RETIRO`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SolicitudValidacionRetiro'
+            examples:
+              porQR:
+                summary: Escaneo de QR
+                value:
+                  metodo: QR
+                  qrToken: eyJhbGciOiJFUzI1NiIsImtpZCI6InNiLXFyLTIwMjYtMTAifQ.eyJwaWQiOiI5YjJmM2MxZCIsImNpZCI6IjFhMmIzYzRkIiwiZXhwIjoxNzYwMDU0MDAwfQ.MEUCIQDf
+              porCodigo:
+                summary: Código de respaldo de 6 dígitos
+                value:
+                  metodo: CODIGO_RESPALDO
+                  codigoRespaldo: '482913'
+      responses:
+        '200':
+          description: Credencial válida; datos del pedido para confirmar la entrega.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerificacionRetiro'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: La credencial pertenece a un pedido de otro comercio (RF-13 A3).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: PEDIDO_DE_OTRO_COMERCIO
+                message: Este pedido no corresponde a tu local
+                details: []
+                timestamp: '2026-10-09T19:40:00-03:00'
+        '404':
+          description: Credencial o código de respaldo inexistente o alterado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: CREDENCIAL_NO_ENCONTRADA
+                message: Credencial inválida
+                details:
+                  - campo: intentosFallidosRestantes
+                    motivo: Intentos antes del bloqueo temporal
+                    valor: '7'
+                timestamp: '2026-10-09T19:40:00-03:00'
+        '409':
+          description: Credencial vencida o ya usada, pedido ya retirado o fuera del plazo de retiro.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                vencida:
+                  summary: Credencial vencida (A2)
+                  value:
+                    code: CREDENCIAL_VENCIDA
+                    message: Credencial vencida; pide al vecino actualizarla con conexión
+                    details:
+                      - campo: expiraEn
+                        motivo: Vigencia de 3 h superada
+                        valor: '2026-10-09T19:06:41-03:00'
+                    timestamp: '2026-10-09T19:40:00-03:00'
+                yaRetirado:
+                  summary: Pedido ya retirado (A4)
+                  value:
+                    code: PEDIDO_YA_RETIRADO
+                    message: Este pedido ya fue retirado el 09-10-2026 a las 19:31
+                    details:
+                      - campo: retiradoEn
+                        motivo: Retiro ya registrado
+                        valor: '2026-10-09T19:31:12-03:00'
+                    timestamp: '2026-10-09T19:40:00-03:00'
+                fueraDePlazo:
+                  summary: Después del límite de retiro (A6)
+                  value:
+                    code: FUERA_DE_PLAZO_RETIRO
+                    message: Fuera del plazo de retiro
+                    details:
+                      - campo: limiteRetiro
+                        motivo: Hora del servidor posterior al límite
+                        valor: '2026-10-09T20:30:00-03:00'
+                    timestamp: '2026-10-09T20:30:01-03:00'
+        '422':
+          description: Validación antes del inicio de la ventana (RF-13 A5).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: VENTANA_NO_INICIADA
+                message: El retiro comienza a las 19:00
+                details:
+                  - campo: ventana.inicio
+                    motivo: Hora del servidor anterior al inicio
+                    valor: '2026-10-09T19:00:00-03:00'
+                timestamp: '2026-10-09T18:45:00-03:00'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/validaciones-retiro/{validacionId}/confirmar:
+    parameters:
+      - $ref: '#/components/parameters/ValidacionId'
+    post:
+      tags: [Retiros]
+      operationId: confirmarEntrega
+      summary: Confirmar entrega y liberar el 100 % de los fondos
+      description: |
+        **RF-13 pasos 5-6 / RF-30 / RNF-22.** Registra la entrega con la hora del servidor, re-verificando que siga
+        dentro del límite de retiro (criterio: ventana 19:00–20:15 y cierre 21:00 → 20:30:00 se acepta, 20:30:01 se
+        rechaza). Pedido → `RETIRADA`, bolsas → `RETIRADA`, **100 % del monto** → saldo `DISPONIBLE` del comercio,
+        credencial y código de respaldo invalidados (uso único).
+        Concurrencia: dos confirmaciones simultáneas del mismo pedido liberan los fondos una sola vez; frente al corte
+        de cierre gana la operación registrada primero. Requiere `X-Idempotency-Key`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      responses:
+        '200':
+          description: Bolsa entregada; fondos liberados.
+          headers:
+            X-Idempotency-Replayed:
+              $ref: '#/components/headers/X-Idempotency-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntregaConfirmada'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Conflicto de concurrencia, plazo vencido o validación expirada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                fueraDePlazo:
+                  summary: Límite de retiro superado al confirmar
+                  value:
+                    code: FUERA_DE_PLAZO_RETIRO
+                    message: Fuera del plazo de retiro
+                    details:
+                      - campo: limiteRetiro
+                        motivo: Confirmación registrada 20:30:01
+                        valor: '2026-10-09T20:30:00-03:00'
+                    timestamp: '2026-10-09T20:30:01-03:00'
+                yaRetirado:
+                  summary: Otra confirmación concurrente ganó
+                  value:
+                    code: PEDIDO_YA_RETIRADO
+                    message: Este pedido ya fue retirado
+                    details:
+                      - campo: retiradoEn
+                        motivo: Retiro ya registrado
+                        valor: '2026-10-09T19:31:12-03:00'
+                    timestamp: '2026-10-09T19:31:12-03:00'
+                validacionExpirada:
+                  summary: El validacionId expiró
+                  value:
+                    code: VALIDACION_EXPIRADA
+                    message: La verificación expiró; vuelve a escanear la credencial
+                    details: []
+                    timestamp: '2026-10-09T19:45:00-03:00'
+                noShowLiquidado:
+                  summary: El corte de cierre se registró primero
+                  value:
+                    code: TRANSICION_NO_PERMITIDA
+                    message: El pedido ya fue liquidado como No retirado
+                    details:
+                      - campo: estado
+                        motivo: Estado actual EXPIRADA_NO_SHOW
+                        valor: EXPIRADA_NO_SHOW
+                    timestamp: '2026-10-09T21:00:00-03:00'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /internal/procesos/cierre/liquidar-no-retiro:
+    post:
+      tags: [Retiros]
+      operationId: ejecutarCierreNoRetiro
+      summary: Proceso automático — corte de cierre y liquidación No retiro 70/30
+      description: |
+        **RF-28 / RD-02 / RNF-21 / RNF-23.** Invocado por el planificador a la hora de cierre de cada local
+        (≤ 60 s de desfase). El cierre es el corte definitivo e irreversible: todo pedido `CONFIRMADA` del local
+        pasa a `EXPIRADA_NO_SHOW`, se invalida su credencial y se liquida:
+        - `reembolsoVecino` = round(30 % × total) al peso entero más cercano, mitades hacia arriba.
+        - `compensacionComercio` = total − reembolsoVecino (siempre suma el monto pagado).
+        La compensación (70 %) se acredita al saldo `DISPONIBLE` del comercio; el reembolso (30 %) se solicita a la
+        pasarela al medio de pago original. Si la pasarela rechaza o no responde, se reintenta cada 15 min hasta
+        24 h sin alterar el estado `EXPIRADA_NO_SHOW` (A2). El producto se descarta.
+        Ejemplos: $2.990 → $2.093 / $897; $1.995 → $1.396 / $599. Idempotente por pedido.
+      security:
+        - schedulerKey: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CierreNoRetiroRequest'
+      responses:
+        '200':
+          description: Resultado de la liquidación.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoCierreNoRetiro'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: La hora de cierre del local aún no se alcanza según la hora del servidor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: TRANSICION_NO_PERMITIDA
+                message: El corte de cierre del local aún no ocurre
+                details:
+                  - campo: horaCierre
+                    motivo: Hora del servidor anterior al cierre
+                    valor: '21:00'
+                timestamp: '2026-10-09T20:50:00-03:00'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ===================================================================
+  # FINANZAS
+  # ===================================================================
+  /comercios/me/finanzas/resumen-semanal:
+    get:
+      tags: [Finanzas]
+      operationId: obtenerResumenSemanal
+      summary: Consultar resumen semanal
+      description: |
+        **RF-12 / RD-11.** Semana de lunes 00:00:00 a domingo 23:59:59 (America/Santiago).
+        Ingresos brutos = Σ montos liberados al saldo disponible en la semana: 100 % de retiros validados + 70 % de
+        No retiros liquidados (comisión 0 %). Incluye bolsas vendidas, retiradas y no retiradas, y la lista de
+        retiros pendientes de la jornada en curso ordenada por inicio de ventana.
+        Ejemplo: retiro $2.990 + No retiro $3.490 liquidado → $5.433 ($2.990 + $2.443). Sin movimientos: valores en 0.
+      parameters:
+        - name: fecha
+          in: query
+          required: false
+          description: Cualquier día de la semana a consultar. Por defecto, la semana en curso.
+          schema:
+            type: string
+            format: date
+            example: '2026-10-09'
+      responses:
+        '200':
+          description: Resumen semanal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResumenSemanal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/finanzas/saldo:
+    get:
+      tags: [Finanzas]
+      operationId: obtenerSaldo
+      summary: Consultar saldo del comercio
+      description: |
+        **RF-14.** Saldo en custodia = pedidos `CONFIRMADA` no resueltos. Saldo disponible = liberaciones (100 %) +
+        compensaciones No retiro (70 %) − transferencias realizadas o en curso. Indica si el retiro está habilitado
+        (umbral $5.000).
+      responses:
+        '200':
+          description: Saldo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saldo'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/finanzas/movimientos:
+    get:
+      tags: [Finanzas]
+      operationId: listarMovimientos
+      summary: Listar movimientos de fondos
+      description: '**RF-14.** Movimientos del más reciente al más antiguo: venta (custodia), liberación, compensación, transferencia y reversa de transferencia.'
+      parameters:
+        - name: desde
+          in: query
+          required: false
+          description: Fecha inicial (inclusive).
+          schema:
+            type: string
+            format: date
+            example: '2026-10-05'
+        - name: hasta
+          in: query
+          required: false
+          description: Fecha final (inclusive).
+          schema:
+            type: string
+            format: date
+            example: '2026-10-11'
+        - name: tipo
+          in: query
+          required: false
+          description: Filtra por tipo de movimiento.
+          schema:
+            $ref: '#/components/schemas/TipoMovimiento'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de movimientos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaMovimientos'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /comercios/me/finanzas/retiros-fondos:
+    get:
+      tags: [Finanzas]
+      operationId: listarRetirosFondos
+      summary: Listar solicitudes de retiro de fondos
+      description: '**RF-15.** Historial de solicitudes de retiro a demanda con su estado.'
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Página de retiros de fondos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaRetirosFondos'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Finanzas]
+      operationId: solicitarRetiroFondos
+      summary: Solicitar retiro de fondos a demanda
+      description: |
+        **RF-15 / RF-30 / RNF-22.** Transfiere el **100 % del saldo disponible** al momento de la solicitud a la cuenta
+        de abono registrada, si el saldo es **≥ $5.000 CLP**. Solo una solicitud en curso por comercio. Registra la
+        solicitud `EN_TRANSFERENCIA`, descuenta el monto del saldo disponible y ordena la transferencia a la pasarela.
+        La confirmación llega por `recibirEventoTransferencia`. Dos solicitudes simultáneas generan una sola
+        transferencia. Requiere `X-Idempotency-Key`.
+        Ejemplo: saldo $4.999 → `422 SALDO_INSUFICIENTE`; saldo $5.000 → se transfieren $5.000.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SolicitudRetiroFondosRequest'
+      responses:
+        '201':
+          description: Solicitud registrada en transferencia.
+          headers:
+            X-Idempotency-Replayed:
+              $ref: '#/components/headers/X-Idempotency-Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetiroFondos'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Ya existe una solicitud en curso (RF-15 A4).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: RETIRO_FONDOS_EN_CURSO
+                message: Ya tienes un retiro de fondos en curso
+                details:
+                  - campo: retiroFondosId
+                    motivo: Estado EN_TRANSFERENCIA
+                    valor: 3f6c1a2e-8d4b-4b8e-9a51-0c7d2e6f9b10
+                timestamp: '2026-10-09T21:10:00-03:00'
+        '422':
+          description: Saldo bajo el umbral o sin cuenta de abono.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                saldoInsuficiente:
+                  summary: Saldo menor a $5.000 (A1)
+                  value:
+                    code: SALDO_INSUFICIENTE
+                    message: Necesitas al menos $5.000 disponibles para retirar fondos
+                    details:
+                      - campo: saldoDisponible
+                        motivo: Umbral mínimo 5000 CLP
+                        valor: '4999'
+                    timestamp: '2026-10-09T21:10:00-03:00'
+                sinCuenta:
+                  summary: Sin cuenta de abono registrada (A2)
+                  value:
+                    code: SIN_CUENTA_ABONO
+                    message: Registra una cuenta de abono en Perfil del local
+                    details:
+                      - campo: cuentaAbono
+                        motivo: No registrada
+                        valor: ''
+                    timestamp: '2026-10-09T21:10:00-03:00'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /comercios/me/finanzas/retiros-fondos/{retiroFondosId}:
+    parameters:
+      - $ref: '#/components/parameters/RetiroFondosId'
+    get:
+      tags: [Finanzas]
+      operationId: obtenerRetiroFondos
+      summary: Obtener solicitud de retiro de fondos
+      description: '**RF-15.** Estado de una solicitud de retiro propia, con intentos de transferencia.'
+      responses:
+        '200':
+          description: Retiro de fondos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetiroFondos'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /webhooks/pasarela/transferencias:
+    post:
+      tags: [Finanzas]
+      operationId: recibirEventoTransferencia
+      summary: Webhook — resultado de transferencias al comercio
+      description: |
+        **RF-15 pasos 5 y A3 / RNF-17 / RNF-22 / RNF-23.** `TRANSFERENCIA_COMPLETADA` → retiro `TRANSFERIDO` y
+        notificación al comercio. `TRANSFERENCIA_FALLIDA` → reintento cada 15 min hasta 24 h; si el resultado final es
+        fallido, el monto vuelve al saldo disponible (`FALLIDO_REVERTIDO`) y se notifica. Eventos repetidos se ignoran.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/GatewaySignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEventoTransferencia'
+      responses:
+        '200':
+          description: Evento procesado (o duplicado ignorado).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookTransferenciaAck'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+# =====================================================================
+# COMPONENTS
+# =====================================================================
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'JWT emitido por `iniciarSesion`. Claims: `sid` (id de la sesión en el servidor), `sub` (usuarioId), `rol` (VECINO | COMERCIANTE), `cid` (comercioId, solo comerciante), `exp`.'
+    schedulerKey:
+      type: apiKey
+      in: header
+      name: X-Scheduler-Key
+      description: Clave de servicio del planificador interno para los procesos automáticos (RF-27, RF-28, RF-29). No se entrega a usuarios.
+
+  headers:
+    X-Idempotency-Replayed:
+      description: '`true` si la respuesta corresponde a la reproducción de una solicitud idempotente ya procesada.'
+      schema:
+        type: boolean
+        example: false
+
+  parameters:
+    IdempotencyKeyRequired:
+      name: X-Idempotency-Key
+      in: header
+      required: true
+      description: UUID v4 generado por el cliente; garantiza que reintentos no produzcan un segundo efecto (vigencia 24 h).
+      schema:
+        type: string
+        format: uuid
+        example: 0f8b6a3c-2d1e-4c5b-9a7f-6e5d4c3b2a10
+    IdempotencyKeyOptional:
+      name: X-Idempotency-Key
+      in: header
+      required: false
+      description: UUID v4 opcional para evitar operaciones duplicadas por reintentos.
+      schema:
+        type: string
+        format: uuid
+        example: 7d1e2f3a-4b5c-4d6e-8f70-1a2b3c4d5e6f
+    GatewaySignature:
+      name: X-Gateway-Signature
+      in: header
+      required: true
+      description: Firma HMAC-SHA256 del cuerpo emitida por la pasarela (`t=<epoch>,v1=<hex>`). Eventos sin firma válida se rechazan (RNF-17).
+      schema:
+        type: string
+        example: t=1760047600,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+    PlantillaId:
+      name: plantillaId
+      in: path
+      required: true
+      description: Identificador de la plantilla.
+      schema:
+        type: string
+        format: uuid
+        example: 2a7c9e10-3b4d-4e5f-8a6b-7c8d9e0f1a2b
+    PublicacionId:
+      name: publicacionId
+      in: path
+      required: true
+      description: Identificador de la publicación.
+      schema:
+        type: string
+        format: uuid
+        example: 5c8e2a10-7b3d-4f9e-a6c1-2d4b8e0f1a37
+    PedidoId:
+      name: pedidoId
+      in: path
+      required: true
+      description: Identificador del pedido.
+      schema:
+        type: string
+        format: uuid
+        example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      description: Identificador del ítem (bolsa retenida) en el carrito.
+      schema:
+        type: string
+        format: uuid
+        example: c4d5e6f7-8a9b-4c0d-9e1f-2a3b4c5d6e7f
+    ValidacionId:
+      name: validacionId
+      in: path
+      required: true
+      description: Identificador de la verificación de credencial obtenida en `verificarCredencialRetiro`.
+      schema:
+        type: string
+        format: uuid
+        example: e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b
+    RetiroFondosId:
+      name: retiroFondosId
+      in: path
+      required: true
+      description: Identificador de la solicitud de retiro de fondos.
+      schema:
+        type: string
+        format: uuid
+        example: 3f6c1a2e-8d4b-4b8e-9a51-0c7d2e6f9b10
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Número de página (base 0).
+      schema:
+        type: integer
+        format: int32
+        minimum: 0
+        default: 0
+        example: 0
+    Size:
+      name: size
+      in: query
+      required: false
+      description: Tamaño de página.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 100
+        default: 20
+        example: 20
+
+  responses:
+    BadRequest:
+      description: Error de validación de esquema (tipos, formatos, campos requeridos).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: VALIDACION_ESQUEMA
+            message: La solicitud no cumple el esquema
+            details:
+              - campo: telefono
+                motivo: Debe cumplir el patrón +569XXXXXXXX
+                valor: '912345678'
+            timestamp: '2026-10-09T18:00:00-03:00'
+    Unauthorized:
+      description: No autenticado, token inválido o expirado, o credencial de servicio inválida.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: NO_AUTENTICADO
+            message: Debes iniciar sesión para continuar
+            details: []
+            timestamp: '2026-10-09T18:00:00-03:00'
+    Forbidden:
+      description: Acción no permitida para el rol o recurso de otro usuario/comercio (RNF-11).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: ROL_NO_PERMITIDO
+            message: Esta acción no está disponible para tu tipo de cuenta
+            details:
+              - campo: rol
+                motivo: Se requiere COMERCIANTE
+                valor: VECINO
+            timestamp: '2026-10-09T18:00:00-03:00'
+    NotFound:
+      description: Recurso no encontrado.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: RECURSO_NO_ENCONTRADO
+            message: El recurso solicitado no existe
+            details: []
+            timestamp: '2026-10-09T18:00:00-03:00'
+    Conflict:
+      description: Conflicto de concurrencia, de estado (transición no permitida) o de ventana horaria.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: TRANSICION_NO_PERMITIDA
+            message: La operación no es válida para el estado actual del recurso
+            details: []
+            timestamp: '2026-10-09T18:00:00-03:00'
+    UnprocessableEntity:
+      description: Regla de negocio incumplida.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: FUERA_DE_ZONA_PILOTO
+            message: Salva Bolsa opera solo en Temuco y Padre Las Casas
+            details: []
+            timestamp: '2026-10-09T18:00:00-03:00'
+    PublicacionInvalida:
+      description: Regla de publicación incumplida (RF-08 A1-A3, RNF-41).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            descuentoInsuficiente:
+              summary: Descuento menor a 50 % (A1)
+              value:
+                code: DESCUENTO_INSUFICIENTE
+                message: El descuento debe ser de al menos 50 %
+                details:
+                  - campo: precioRemate
+                    motivo: Máximo permitido 4750 para valor mínimo 9500
+                    valor: '4800'
+                timestamp: '2026-10-09T17:30:00-03:00'
+            ventanaPosteriorCierre:
+              summary: Fin de ventana posterior al cierre (A2)
+              value:
+                code: VENTANA_POSTERIOR_AL_CIERRE
+                message: La ventana debe terminar antes del cierre (21:00)
+                details:
+                  - campo: ventanaFin
+                    motivo: Posterior a la hora de cierre
+                    valor: '2026-10-09T21:15:00-03:00'
+                timestamp: '2026-10-09T17:30:00-03:00'
+            ventanaInvalida:
+              summary: Ventana terminada o de otro día (A3)
+              value:
+                code: VENTANA_INVALIDA
+                message: Ingresa un horario válido para hoy
+                details:
+                  - campo: ventanaFin
+                    motivo: Anterior a la hora actual
+                    valor: '2026-10-09T16:00:00-03:00'
+                timestamp: '2026-10-09T17:30:00-03:00'
+            sinDeclaracion:
+              summary: Declaración sanitaria no marcada (RF-09 A2)
+              value:
+                code: DECLARACION_SANITARIA_REQUERIDA
+                message: Debes declarar que los productos estarán aptos para el consumo al momento del retiro
+                details:
+                  - campo: declaracionSanitaria
+                    motivo: Debe ser true
+                    valor: 'false'
+                timestamp: '2026-10-09T17:30:00-03:00'
+    Locked:
+      description: Cuenta bloqueada temporalmente por intentos fallidos (RNF-12).
+      headers:
+        Retry-After:
+          description: Segundos hasta el desbloqueo.
+          schema:
+            type: integer
+            example: 900
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: CUENTA_BLOQUEADA
+            message: Tu cuenta está bloqueada por 15 minutos tras 5 intentos fallidos
+            details:
+              - campo: desbloqueoEn
+                motivo: Bloqueo temporal
+                valor: '2026-10-09T18:45:00-03:00'
+            timestamp: '2026-10-09T18:30:00-03:00'
+    TooManyRequests:
+      description: Validación de retiros bloqueada 15 minutos tras 10 intentos fallidos en 5 minutos (RF-13 A7, RNF-15).
+      headers:
+        Retry-After:
+          description: Segundos hasta el desbloqueo.
+          schema:
+            type: integer
+            example: 900
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: VALIDACION_BLOQUEADA
+            message: Validación bloqueada por 15 minutos tras 10 intentos fallidos
+            details:
+              - campo: desbloqueoEn
+                motivo: Bloqueo temporal del comercio
+                valor: '2026-10-09T19:55:00-03:00'
+            timestamp: '2026-10-09T19:40:00-03:00'
+    ServiceUnavailable:
+      description: Pasarela de pagos no disponible; no se inicia la operación (RNF-27).
+      headers:
+        Retry-After:
+          description: Segundos sugeridos antes de reintentar.
+          schema:
+            type: integer
+            example: 30
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: PASARELA_NO_DISPONIBLE
+            message: El servicio de pagos no está disponible; inténtalo en unos minutos
+            details: []
+            timestamp: '2026-10-09T19:05:00-03:00'
+    InternalServerError:
+      description: Error interno del servidor.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: ERROR_INTERNO
+            message: Ocurrió un error inesperado
+            details: []
+            timestamp: '2026-10-09T18:00:00-03:00'
+
+  schemas:
+    # ---------------- Comunes ----------------
+    ErrorResponse:
+      type: object
+      description: Esquema de error estándar de la API.
+      required: [code, message, details, timestamp]
+      properties:
+        code:
+          type: string
+          description: Código de error estable (ver catálogo en `info.description`).
+          example: STOCK_AGOTADO
+        message:
+          type: string
+          description: Mensaje en español de Chile, apto para mostrar al usuario.
+          example: Esta bolsa ya no está disponible
+        details:
+          type: array
+          description: Detalle por campo o dato de contexto.
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+        timestamp:
+          type: string
+          format: date-time
+          description: Hora del servidor (America/Santiago).
+          example: '2026-10-09T19:02:11-03:00'
+        traceId:
+          type: string
+          description: Identificador de traza para soporte técnico (RF-31).
+          example: 4bf92f3577b34da6a3ce929d0e0e4736
+    ErrorDetail:
+      type: object
+      required: [campo, motivo]
+      properties:
+        campo:
+          type: string
+          example: precioRemate
+        motivo:
+          type: string
+          example: Máximo permitido 4750 para valor mínimo 9500
+        valor:
+          type: string
+          description: Valor rechazado o dato de contexto, serializado como texto.
+          example: '4800'
+    MensajeGenerico:
+      type: object
+      required: [mensaje]
+      properties:
+        mensaje:
+          type: string
+          example: Si el correo está registrado, recibirás un enlace en los próximos minutos
+    Monto:
+      type: integer
+      format: int64
+      minimum: 0
+      description: Monto en pesos chilenos (CLP), sin decimales.
+      example: 2990
+    PageMeta:
+      type: object
+      required: [page, size, totalItems, totalPages]
+      properties:
+        page:
+          type: integer
+          format: int32
+          example: 0
+        size:
+          type: integer
+          format: int32
+          example: 20
+        totalItems:
+          type: integer
+          format: int64
+          example: 3
+        totalPages:
+          type: integer
+          format: int32
+          example: 1
+    Coordenadas:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+          example: -38.7359
+        lng:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+          example: -72.5904
+    HoraLocal:
+      type: string
+      pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+      description: Hora local HH:mm (24 h, America/Santiago).
+      example: '21:00'
+    HorarioHabitual:
+      type: object
+      required: [inicio, fin]
+      properties:
+        inicio:
+          $ref: '#/components/schemas/HoraLocal'
+        fin:
+          $ref: '#/components/schemas/HoraLocal'
+      example:
+        inicio: '19:00'
+        fin: '20:15'
+    VentanaRetiro:
+      type: object
+      description: Ventana de retiro del día y su límite (RD-01).
+      required: [inicio, fin, limiteRetiro, corteCierre]
+      properties:
+        inicio:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:00:00-03:00'
+        fin:
+          type: string
+          format: date-time
+          description: Fin de la ventana; la venta queda abierta hasta este instante exacto (D-20).
+          example: '2026-10-09T20:15:00-03:00'
+        limiteRetiro:
+          type: string
+          format: date-time
+          description: min(fin + 15 min, hora de cierre). Último instante en que se acepta una validación.
+          example: '2026-10-09T20:30:00-03:00'
+        corteCierre:
+          type: string
+          format: date-time
+          description: Hora de cierre del local; corte definitivo e irreversible y ejecución de la liquidación 70/30.
+          example: '2026-10-09T21:00:00-03:00'
+
+    # ---------------- Enums ----------------
+    Rol:
+      type: string
+      enum: [VECINO, COMERCIANTE]
+      example: VECINO
+    EstadoCuenta:
+      type: string
+      enum: [PENDIENTE_VERIFICACION, ACTIVA, BLOQUEADA_TEMPORAL]
+      example: ACTIVA
+    Comuna:
+      type: string
+      description: Comunas de la zona piloto (R-02).
+      enum: [TEMUCO, PADRE_LAS_CASAS]
+      example: TEMUCO
+    Categoria:
+      type: string
+      description: Lista cerrada de categorías (Tabla 4).
+      enum: [LACTEOS, PANADERIA_PASTELERIA, ABARROTES, FIAMBRERIA, FRUTAS_VERDURAS]
+      example: PANADERIA_PASTELERIA
+    Alergeno:
+      type: string
+      description: Alérgenos declarados. `SIN_ALERGENOS_DECLARADOS` debe ser el único valor si se usa.
+      enum: [GLUTEN, LECHE_LACTOSA, HUEVO, FRUTOS_SECOS, MANI, SOYA, PESCADO, CRUSTACEOS_MARISCOS, SESAMO, SULFITOS, SIN_ALERGENOS_DECLARADOS]
+      example: GLUTEN
+    CanalNotificacion:
+      type: string
+      enum: [PUSH, EMAIL, SMS]
+      example: PUSH
+    EstadoBolsa:
+      type: string
+      description: Estados de bolsa (RF-26).
+      enum: [DISPONIBLE, RESERVADA, RETIRADA, EXPIRADA, DESPUBLICADA]
+      example: DISPONIBLE
+    EstadoPedido:
+      type: string
+      description: |
+        Estados de pedido (RF-26). `RESERVADA` = En carrito; `CONFIRMADA` = Confirmado con fondos retenidos
+        («Pagado · Pendiente de retiro»); `RETIRADA` = Retirado; `EXPIRADA_NO_SHOW` = No retirado (70/30);
+        `CANCELADA_REEMBOLSADA` = Cancelado con reembolso 100 % (pago tardío); `ANULADA` = retención vencida o carrito cancelado, sin cobro.
+      enum: [RESERVADA, CONFIRMADA, RETIRADA, EXPIRADA_NO_SHOW, CANCELADA_REEMBOLSADA, ANULADA]
+      example: CONFIRMADA
+    EstadoFondos:
+      type: string
+      description: Estados de fondos (RF-26).
+      enum: [EN_CUSTODIA, DISPONIBLE, EN_TRANSFERENCIA, TRANSFERIDO, REEMBOLSADO]
+      example: EN_CUSTODIA
+    EstadoPago:
+      type: string
+      enum: [PENDIENTE, APROBADO, RECHAZADO, VENCIDO]
+      example: APROBADO
+    EstadoReembolso:
+      type: string
+      description: Estado del reembolso al medio de pago original (D-22, RNF-23).
+      enum: [SOLICITADO, REINTENTANDO, COMPLETADO, FALLIDO]
+      example: COMPLETADO
+    MotivoReembolso:
+      type: string
+      description: '`NO_RETIRO_30` = 30 % por No retiro (RF-28); `PAGO_TARDIO_100` = 100 % por pago tardío sin stock o tras el límite (RF-21); `COBRO_DUPLICADO_100` = 100 % del segundo cobro aprobado.'
+      enum: [NO_RETIRO_30, PAGO_TARDIO_100, COBRO_DUPLICADO_100]
+      example: NO_RETIRO_30
+    EstadoRetiroFondos:
+      type: string
+      enum: [EN_TRANSFERENCIA, TRANSFERIDO, FALLIDO_REVERTIDO]
+      example: EN_TRANSFERENCIA
+    TipoMovimiento:
+      type: string
+      description: '`VENTA` (ingreso a custodia), `LIBERACION` (100 % por retiro), `COMPENSACION_NO_RETIRO` (70 %), `TRANSFERENCIA` (salida), `REVERSA_TRANSFERENCIA` (transferencia fallida devuelta al saldo).'
+      enum: [VENTA, LIBERACION, COMPENSACION_NO_RETIRO, TRANSFERENCIA, REVERSA_TRANSFERENCIA]
+      example: LIBERACION
+    TipoCuentaBancaria:
+      type: string
+      enum: [CORRIENTE, VISTA, AHORRO, CUENTA_RUT]
+      example: CORRIENTE
+    MetodoValidacion:
+      type: string
+      enum: [QR, CODIGO_RESPALDO]
+      example: QR
+
+    # ---------------- Auth / perfiles ----------------
+    RegistroVecinoRequest:
+      type: object
+      required: [nombre, email, telefono, password, comuna, aceptaTerminos]
+      properties:
+        nombre:
+          type: string
+          minLength: 2
+          maxLength: 80
+          example: Camila Rojas
+        email:
+          type: string
+          format: email
+          example: camila.rojas@gmail.com
+        telefono:
+          type: string
+          pattern: '^\+569\d{8}$'
+          example: '+56987654321'
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          pattern: '^(?=.*[A-Za-z])(?=.*\d).{8,72}$'
+          example: Rescate2026
+        comuna:
+          $ref: '#/components/schemas/Comuna'
+        barrio:
+          type: string
+          maxLength: 80
+          example: Pueblo Nuevo
+        aceptaTerminos:
+          type: boolean
+          description: Debe ser `true` (términos de uso y política de privacidad; RNF-39).
+          example: true
+    RegistroComercioRequest:
+      type: object
+      required: [responsable, rutComercial, credencialHabilitante, local, aceptaTerminos]
+      properties:
+        responsable:
+          type: object
+          required: [nombre, email, telefono, password]
+          properties:
+            nombre:
+              type: string
+              maxLength: 80
+              example: Manuel Huenchullán
+            email:
+              type: string
+              format: email
+              example: contacto@panaderialosaromos.cl
+            telefono:
+              type: string
+              pattern: '^\+569\d{8}$'
+              example: '+56991234567'
+            password:
+              type: string
+              format: password
+              minLength: 8
+              maxLength: 72
+              pattern: '^(?=.*[A-Za-z])(?=.*\d).{8,72}$'
+              example: Aromos2026
+        rutComercial:
+          type: string
+          description: RUT con guion y dígito verificador (módulo 11), sin puntos.
+          pattern: '^\d{7,8}-[\dkK]$'
+          example: 76543210-3
+        credencialHabilitante:
+          type: object
+          required: [tipo, numero]
+          properties:
+            tipo:
+              type: string
+              enum: [PATENTE_COMERCIAL]
+              example: PATENTE_COMERCIAL
+            numero:
+              type: string
+              description: Validado con reglas sintácticas configurables (RNF-29).
+              example: '4012587'
+        local:
+          type: object
+          required: [nombreComercial, direccion, comuna, telefonoContacto, horaCierre, horarioHabitualRetiro]
+          properties:
+            nombreComercial:
+              type: string
+              maxLength: 80
+              example: Panadería Los Aromos
+            direccion:
+              type: string
+              maxLength: 160
+              example: Av. Alemania 0845
+            comuna:
+              $ref: '#/components/schemas/Comuna'
+            telefonoContacto:
+              type: string
+              pattern: '^\+569\d{8}$'
+              example: '+56991234567'
+            horaCierre:
+              $ref: '#/components/schemas/HoraLocal'
+            horarioHabitualRetiro:
+              $ref: '#/components/schemas/HorarioHabitual'
+        aceptaTerminos:
+          type: boolean
+          example: true
+    CuentaRegistrada:
+      type: object
+      required: [usuarioId, email, rol, estado, creadoEn]
+      properties:
+        usuarioId:
+          type: string
+          format: uuid
+          example: 8e1d2c3b-4a5f-4e6d-9c7b-1a2b3c4d5e6f
+        email:
+          type: string
+          format: email
+          example: camila.rojas@gmail.com
+        rol:
+          $ref: '#/components/schemas/Rol'
+        estado:
+          $ref: '#/components/schemas/EstadoCuenta'
+        creadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T18:12:03-03:00'
+    ComercioRegistrado:
+      type: object
+      required: [usuarioId, comercioId, rol, estado, nombreComercial, comuna, ubicacion, creadoEn]
+      properties:
+        usuarioId:
+          type: string
+          format: uuid
+          example: 6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d
+        comercioId:
+          type: string
+          format: uuid
+          example: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+        rol:
+          type: string
+          enum: [COMERCIANTE]
+          example: COMERCIANTE
+        estado:
+          $ref: '#/components/schemas/EstadoCuenta'
+        nombreComercial:
+          type: string
+          example: Panadería Los Aromos
+        comuna:
+          $ref: '#/components/schemas/Comuna'
+        ubicacion:
+          $ref: '#/components/schemas/Coordenadas'
+        creadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T10:05:00-03:00'
+    TokenEnlaceRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 16
+          example: vrf_9f2c4e7a1b3d5f6e8a0c2b4d6f8e1a3c
+    EmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          example: camila.rojas@gmail.com
+    RestablecerPasswordRequest:
+      type: object
+      required: [token, nuevaPassword]
+      properties:
+        token:
+          type: string
+          minLength: 16
+          example: rst_4f1c8a2e6b9d3f7a5c1e8b4d2a6f9c3e
+        nuevaPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          pattern: '^(?=.*[A-Za-z])(?=.*\d).{8,72}$'
+          example: NuevaClave2026
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: camila.rojas@gmail.com
+        password:
+          type: string
+          format: password
+          example: Rescate2026
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          example: rft_2b4d6f8a0c1e3a5c7e9b1d3f5a7c9e0b
+    TokenResponse:
+      type: object
+      required: [accessToken, tokenType, expiresIn, refreshToken, rol, usuarioId]
+      properties:
+        accessToken:
+          type: string
+          example: eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4ZTFkMmMzYiIsInJvbCI6IlZFQ0lOTyJ9.sig
+        tokenType:
+          type: string
+          enum: [Bearer]
+          example: Bearer
+        expiresIn:
+          type: integer
+          format: int32
+          description: Segundos de vigencia del access token (30 min vecino; 12 h comercio).
+          example: 1800
+        refreshToken:
+          type: string
+          example: rft_2b4d6f8a0c1e3a5c7e9b1d3f5a7c9e0b
+        rol:
+          $ref: '#/components/schemas/Rol'
+        usuarioId:
+          type: string
+          format: uuid
+          example: 8e1d2c3b-4a5f-4e6d-9c7b-1a2b3c4d5e6f
+        comercioId:
+          type: string
+          format: uuid
+          description: Solo para rol COMERCIANTE.
+          example: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+    PreferenciasVecino:
+      type: object
+      required: [anticipacionRecordatorioMin, canales]
+      properties:
+        anticipacionRecordatorioMin:
+          type: integer
+          format: int32
+          description: Minutos antes del inicio de la ventana; por defecto 30. Opciones configurables (RNF-29).
+          minimum: 0
+          example: 30
+        canales:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/CanalNotificacion'
+          example: [PUSH, EMAIL]
+    PerfilVecino:
+      type: object
+      required: [usuarioId, nombre, email, telefono, comuna, preferencias, estado]
+      properties:
+        usuarioId:
+          type: string
+          format: uuid
+          example: 8e1d2c3b-4a5f-4e6d-9c7b-1a2b3c4d5e6f
+        nombre:
+          type: string
+          example: Camila Rojas
+        email:
+          type: string
+          format: email
+          example: camila.rojas@gmail.com
+        emailPendienteVerificacion:
+          type: string
+          format: email
+          description: Nuevo correo a la espera de verificación (RF-05 A1).
+          example: camila.r@outlook.com
+        telefono:
+          type: string
+          example: '+56987654321'
+        comuna:
+          $ref: '#/components/schemas/Comuna'
+        barrio:
+          type: string
+          example: Pueblo Nuevo
+        preferencias:
+          $ref: '#/components/schemas/PreferenciasVecino'
+        estado:
+          $ref: '#/components/schemas/EstadoCuenta'
+    ActualizarPerfilVecinoRequest:
+      type: object
+      minProperties: 1
+      properties:
+        nombre:
+          type: string
+          maxLength: 80
+          example: Camila Rojas Muñoz
+        telefono:
+          type: string
+          pattern: '^\+569\d{8}$'
+          example: '+56987654321'
+        email:
+          type: string
+          format: email
+          example: camila.r@outlook.com
+        comuna:
+          $ref: '#/components/schemas/Comuna'
+        barrio:
+          type: string
+          maxLength: 80
+          example: Villa Alegre
+        preferencias:
+          $ref: '#/components/schemas/PreferenciasVecino'
+    MetricasVecino:
+      type: object
+      required: [bolsasRescatadas, ahorroAcumulado]
+      properties:
+        bolsasRescatadas:
+          type: integer
+          format: int32
+          example: 2
+        ahorroAcumulado:
+          type: integer
+          format: int64
+          description: Σ (valor mínimo − precio) de bolsas retiradas, CLP.
+          example: 11510
+
+    # ---------------- Comercios ----------------
+    CuentaAbonoRequest:
+      type: object
+      required: [titular, rutTitular, banco, tipoCuenta, numeroCuenta]
+      properties:
+        titular:
+          type: string
+          example: Panadería Los Aromos SpA
+        rutTitular:
+          type: string
+          pattern: '^\d{7,8}-[\dkK]$'
+          example: 76543210-3
+        banco:
+          type: string
+          example: Banco del Estado de Chile
+        tipoCuenta:
+          $ref: '#/components/schemas/TipoCuentaBancaria'
+        numeroCuenta:
+          type: string
+          pattern: '^\d{6,20}$'
+          example: '00012344821'
+    CuentaAbonoEnmascarada:
+      type: object
+      required: [titular, banco, tipoCuenta, numeroEnmascarado]
+      properties:
+        titular:
+          type: string
+          example: Panadería Los Aromos SpA
+        banco:
+          type: string
+          example: Banco del Estado de Chile
+        tipoCuenta:
+          $ref: '#/components/schemas/TipoCuentaBancaria'
+        numeroEnmascarado:
+          type: string
+          description: Solo los últimos 4 dígitos visibles (RF-06).
+          example: '****4821'
+    PerfilLocal:
+      type: object
+      required: [comercioId, rutComercial, nombreComercial, direccion, comuna, ubicacion, telefonoContacto, horaCierre, horarioHabitualRetiro, estado]
+      properties:
+        comercioId:
+          type: string
+          format: uuid
+          example: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+        rutComercial:
+          type: string
+          example: 76543210-3
+        nombreComercial:
+          type: string
+          example: Panadería Los Aromos
+        direccion:
+          type: string
+          example: Av. Alemania 0845
+        comuna:
+          $ref: '#/components/schemas/Comuna'
+        ubicacion:
+          $ref: '#/components/schemas/Coordenadas'
+        telefonoContacto:
+          type: string
+          example: '+56991234567'
+        horaCierre:
+          $ref: '#/components/schemas/HoraLocal'
+        horarioHabitualRetiro:
+          $ref: '#/components/schemas/HorarioHabitual'
+        cuentaAbono:
+          $ref: '#/components/schemas/CuentaAbonoEnmascarada'
+        estado:
+          $ref: '#/components/schemas/EstadoCuenta'
+    ActualizarPerfilLocalRequest:
+      type: object
+      minProperties: 1
+      properties:
+        nombreComercial:
+          type: string
+          maxLength: 80
+          example: Panadería Los Aromos
+        direccion:
+          type: string
+          maxLength: 160
+          example: Av. Alemania 0845
+        comuna:
+          $ref: '#/components/schemas/Comuna'
+        telefonoContacto:
+          type: string
+          pattern: '^\+569\d{8}$'
+          example: '+56991234567'
+        horaCierre:
+          $ref: '#/components/schemas/HoraLocal'
+        horarioHabitualRetiro:
+          $ref: '#/components/schemas/HorarioHabitual'
+    ComercioResumen:
+      type: object
+      required: [comercioId, nombreComercial, direccion, comuna]
+      properties:
+        comercioId:
+          type: string
+          format: uuid
+          example: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+        nombreComercial:
+          type: string
+          example: Panadería Los Aromos
+        direccion:
+          type: string
+          example: Av. Alemania 0845
+        comuna:
+          $ref: '#/components/schemas/Comuna'
+        ubicacion:
+          $ref: '#/components/schemas/Coordenadas'
+
+    # ---------------- Bolsas ----------------
+    PlantillaRequest:
+      type: object
+      required: [nombre, categoria, descripcionContenido, alergenos, valorReferencia]
+      properties:
+        nombre:
+          type: string
+          minLength: 1
+          maxLength: 60
+          example: Bolsa panadería del día
+        categoria:
+          $ref: '#/components/schemas/Categoria'
+        descripcionContenido:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Contenido posible (no exacto; bolsa sorpresa).
+          example: Puede incluir marraquetas, hallullas, berlines y queque del día
+        alergenos:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Alergeno'
+          example: [GLUTEN, HUEVO, LECHE_LACTOSA]
+        valorReferencia:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Valor de referencia sugerido como valor mínimo garantizado (CLP).
+          example: 9500
+    Plantilla:
+      allOf:
+        - $ref: '#/components/schemas/PlantillaRequest'
+        - type: object
+          required: [plantillaId, archivada, creadaEn, actualizadaEn]
+          properties:
+            plantillaId:
+              type: string
+              format: uuid
+              example: 2a7c9e10-3b4d-4e5f-8a6b-7c8d9e0f1a2b
+            archivada:
+              type: boolean
+              example: false
+            creadaEn:
+              type: string
+              format: date-time
+              example: '2026-10-01T09:00:00-03:00'
+            actualizadaEn:
+              type: string
+              format: date-time
+              example: '2026-10-08T17:42:00-03:00'
+    PublicacionBorrador:
+      type: object
+      description: Datos del paso 1 de publicación (RF-08).
+      required: [plantillaId, cantidad, valorMinimoGarantizado, precioRemate, ventanaInicio, ventanaFin]
+      properties:
+        plantillaId:
+          type: string
+          format: uuid
+          example: 2a7c9e10-3b4d-4e5f-8a6b-7c8d9e0f1a2b
+        cantidad:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Cantidad de bolsas idénticas; sin límite máximo (D-15).
+          example: 4
+        valorMinimoGarantizado:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Valor de venta normal mínimo del contenido de cada bolsa (CLP).
+          example: 9500
+        precioRemate:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Precio que paga el vecino; debe ser ≤ 50 % del valor mínimo garantizado (D-14).
+          example: 2990
+        ventanaInicio:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:00:00-03:00'
+        ventanaFin:
+          type: string
+          format: date-time
+          description: Debe ser ≤ hora de cierre del local y posterior a la hora actual.
+          example: '2026-10-09T20:15:00-03:00'
+    PublicarBolsasRequest:
+      allOf:
+        - $ref: '#/components/schemas/PublicacionBorrador'
+        - type: object
+          required: [declaracionSanitaria]
+          properties:
+            declaracionSanitaria:
+              type: boolean
+              description: Debe ser `true`; declara que los productos estarán dentro de su fecha de vencimiento y aptos para el consumo al retiro (RNF-41).
+              example: true
+    PrevisualizacionPublicacion:
+      type: object
+      required: [borrador, plantilla, descuentoPorcentaje, ahorroMinimo, ventana, totalPotencial, comisionPorcentaje]
+      properties:
+        borrador:
+          $ref: '#/components/schemas/PublicacionBorrador'
+        plantilla:
+          $ref: '#/components/schemas/PlantillaResumen'
+        descuentoPorcentaje:
+          type: integer
+          format: int32
+          minimum: 50
+          maximum: 100
+          description: round((valorMinimo − precio) ÷ valorMinimo × 100).
+          example: 69
+        ahorroMinimo:
+          $ref: '#/components/schemas/Monto'
+        ventana:
+          $ref: '#/components/schemas/VentanaRetiro'
+        totalPotencial:
+          type: integer
+          format: int64
+          description: cantidad × precioRemate; lo que recibiría el comercio si todas se retiran (comisión 0 %).
+          example: 11960
+        comisionPorcentaje:
+          type: integer
+          format: int32
+          example: 0
+    PlantillaResumen:
+      type: object
+      required: [plantillaId, nombre, categoria]
+      properties:
+        plantillaId:
+          type: string
+          format: uuid
+          example: 2a7c9e10-3b4d-4e5f-8a6b-7c8d9e0f1a2b
+        nombre:
+          type: string
+          example: Bolsa panadería del día
+        categoria:
+          $ref: '#/components/schemas/Categoria'
+    BorradorSimilar:
+      type: object
+      required: [borrador, horarioValido, publicacionOrigenId]
+      properties:
+        publicacionOrigenId:
+          type: string
+          format: uuid
+          example: 5c8e2a10-7b3d-4f9e-a6c1-2d4b8e0f1a37
+        borrador:
+          $ref: '#/components/schemas/PublicacionBorrador'
+        horarioValido:
+          type: boolean
+          description: '`false` si el horario copiado ya terminó hoy (RF-10 A1).'
+          example: true
+        advertencias:
+          type: array
+          items:
+            type: string
+            example: El horario copiado ya terminó hoy; ingresa uno nuevo
+          example: []
+    ConteoBolsas:
+      type: object
+      required: [total, disponible, reservada, retirada, expirada, despublicada]
+      properties:
+        total:
+          type: integer
+          format: int32
+          example: 4
+        disponible:
+          type: integer
+          format: int32
+          example: 2
+        reservada:
+          type: integer
+          format: int32
+          description: En carrito o pagadas pendientes de retiro.
+          example: 1
+        retirada:
+          type: integer
+          format: int32
+          example: 1
+        expirada:
+          type: integer
+          format: int32
+          example: 0
+        despublicada:
+          type: integer
+          format: int32
+          example: 0
+    PedidoResumenComercio:
+      type: object
+      description: Pedido confirmado visible para el comercio (sin datos sensibles del vecino).
+      required: [pedidoId, numeroPedido, vecinoNombre, cantidadBolsas, total, estado, ventana]
+      properties:
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        numeroPedido:
+          type: string
+          example: P-20261009-0184
+        vecinoNombre:
+          type: string
+          example: Camila R.
+        cantidadBolsas:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 3
+          example: 1
+        total:
+          $ref: '#/components/schemas/Monto'
+        estado:
+          $ref: '#/components/schemas/EstadoPedido'
+        ventana:
+          $ref: '#/components/schemas/VentanaRetiro'
+    PublicacionComercio:
+      type: object
+      required: [publicacionId, plantilla, precioRemate, valorMinimoGarantizado, descuentoPorcentaje, ventana, conteo, ventaAbierta, totalPotencial, creadaEn]
+      properties:
+        publicacionId:
+          type: string
+          format: uuid
+          example: 5c8e2a10-7b3d-4f9e-a6c1-2d4b8e0f1a37
+        plantilla:
+          $ref: '#/components/schemas/PlantillaResumen'
+        precioRemate:
+          $ref: '#/components/schemas/Monto'
+        valorMinimoGarantizado:
+          type: integer
+          format: int64
+          example: 9500
+        descuentoPorcentaje:
+          type: integer
+          format: int32
+          example: 69
+        ventana:
+          $ref: '#/components/schemas/VentanaRetiro'
+        conteo:
+          $ref: '#/components/schemas/ConteoBolsas'
+        ventaAbierta:
+          type: boolean
+          example: true
+        totalPotencial:
+          type: integer
+          format: int64
+          example: 11960
+        pedidosConfirmados:
+          type: array
+          items:
+            $ref: '#/components/schemas/PedidoResumenComercio'
+        creadaEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T17:31:00-03:00'
+    PaginaPublicacionesComercio:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicacionComercio'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    DespublicarRequest:
+      type: object
+      required: [cantidad]
+      properties:
+        cantidad:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 2
+    DespublicarResponse:
+      type: object
+      required: [publicacionId, cantidadSolicitada, cantidadDespublicada, conteo]
+      properties:
+        publicacionId:
+          type: string
+          format: uuid
+          example: 5c8e2a10-7b3d-4f9e-a6c1-2d4b8e0f1a37
+        cantidadSolicitada:
+          type: integer
+          format: int32
+          example: 4
+        cantidadDespublicada:
+          type: integer
+          format: int32
+          description: Limitada a las bolsas DISPONIBLE (RF-11 A1).
+          example: 3
+        conteo:
+          $ref: '#/components/schemas/ConteoBolsas'
+    PublicacionBase:
+      type: object
+      description: Tarjeta de Descubrir (una por publicación; RF-16).
+      required: [publicacionId, comercio, categoria, nombre, ventana, bolsasDisponibles, precioRemate, valorMinimoGarantizado, descuentoPorcentaje]
+      properties:
+        publicacionId:
+          type: string
+          format: uuid
+          example: 5c8e2a10-7b3d-4f9e-a6c1-2d4b8e0f1a37
+        comercio:
+          $ref: '#/components/schemas/ComercioResumen'
+        categoria:
+          $ref: '#/components/schemas/Categoria'
+        nombre:
+          type: string
+          example: Bolsa panadería del día
+        distanciaMetros:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 350
+        ventana:
+          $ref: '#/components/schemas/VentanaRetiro'
+        bolsasDisponibles:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Excluye bolsas RESERVADA.
+          example: 2
+        precioRemate:
+          $ref: '#/components/schemas/Monto'
+        valorMinimoGarantizado:
+          type: integer
+          format: int64
+          example: 9500
+        descuentoPorcentaje:
+          type: integer
+          format: int32
+          example: 69
+    PublicacionCercana:
+      allOf:
+        - $ref: '#/components/schemas/PublicacionBase'
+        - type: object
+          required: [distanciaMetros]
+          properties:
+            bolsasDisponibles:
+              type: integer
+              minimum: 1
+    PaginaPublicacionesCercanas:
+      type: object
+      required: [items, meta, origenUbicacion]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicacionCercana'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+        origenUbicacion:
+          type: string
+          description: Fuente usada para calcular distancias (RF-16 A1).
+          enum: [GPS_DISPOSITIVO, COMUNA_PERFIL, COMUNA_PARAMETRO]
+          example: GPS_DISPOSITIVO
+        horaServidor:
+          type: string
+          format: date-time
+          example: '2026-10-09T18:50:00-03:00'
+    DetallePublicacion:
+      allOf:
+        - $ref: '#/components/schemas/PublicacionBase'
+        - type: object
+          required: [descripcionContenido, alergenos, ahorroMinimo, agregable, avisos]
+          properties:
+            descripcionContenido:
+              type: string
+              example: Puede incluir marraquetas, hallullas, berlines y queque del día
+            alergenos:
+              type: array
+              items:
+                $ref: '#/components/schemas/Alergeno'
+              example: [GLUTEN, HUEVO, LECHE_LACTOSA]
+            ahorroMinimo:
+              $ref: '#/components/schemas/Monto'
+            agregable:
+              type: boolean
+              description: '`false` si la bolsa se agotó o la venta cerró (RF-19 A1).'
+              example: true
+            avisos:
+              $ref: '#/components/schemas/AvisosPreCompra'
+    AvisosPreCompra:
+      type: object
+      description: Información obligatoria previa a la compra (IU-06, RNF-40).
+      required: [contenidoSorpresa, reglaNoRetiro, sinCancelacion]
+      properties:
+        contenidoSorpresa:
+          type: string
+          example: El contenido exacto es sorpresa; se garantiza el valor mínimo informado.
+        reglaNoRetiro:
+          type: string
+          example: Si no retiras antes de las 20:30, al cierre del local (21:00) se reembolsa el 30 % y el producto se descarta.
+        sinCancelacion:
+          type: string
+          example: Una vez pagada, la compra no puede cancelarse.
+
+    # ---------------- Reservas y pagos ----------------
+    AgregarItemCarritoRequest:
+      type: object
+      required: [publicacionId]
+      properties:
+        publicacionId:
+          type: string
+          format: uuid
+          example: 5c8e2a10-7b3d-4f9e-a6c1-2d4b8e0f1a37
+        cantidad:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 3
+          default: 1
+          description: Bolsas a retener; el total retenido por vecino no puede superar 3 (D-09, RD-07).
+          example: 1
+    ItemPedido:
+      type: object
+      required: [itemId, bolsaId, publicacionId, categoria, nombre, precioRemate, valorMinimoGarantizado, estadoBolsa]
+      properties:
+        itemId:
+          type: string
+          format: uuid
+          example: c4d5e6f7-8a9b-4c0d-9e1f-2a3b4c5d6e7f
+        bolsaId:
+          type: string
+          format: uuid
+          example: d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a
+        publicacionId:
+          type: string
+          format: uuid
+          example: 5c8e2a10-7b3d-4f9e-a6c1-2d4b8e0f1a37
+        categoria:
+          $ref: '#/components/schemas/Categoria'
+        nombre:
+          type: string
+          example: Bolsa panadería del día
+        precioRemate:
+          $ref: '#/components/schemas/Monto'
+        valorMinimoGarantizado:
+          type: integer
+          format: int64
+          example: 9500
+        estadoBolsa:
+          $ref: '#/components/schemas/EstadoBolsa'
+        retencionExpiraEn:
+          type: string
+          format: date-time
+          description: min(retenidaEn + 10 min, limiteRetiro). Solo mientras el pedido está RESERVADA.
+          example: '2026-10-09T19:12:00-03:00'
+    InfoPago:
+      type: object
+      required: [estado, pagoTardio]
+      properties:
+        sesionPagoId:
+          type: string
+          example: ps_7f3a9c21e4b8
+        transaccionId:
+          type: string
+          example: tx_a1b2c3d4e5f6
+        estado:
+          $ref: '#/components/schemas/EstadoPago'
+        pagadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:06:40-03:00'
+        pagoTardio:
+          type: boolean
+          description: '`true` si la aprobación llegó después de vencida la retención (RF-21).'
+          example: false
+    Reembolso:
+      type: object
+      required: [reembolsoId, motivo, monto, estado, medio, solicitadoEn, intentos]
+      properties:
+        reembolsoId:
+          type: string
+          example: rf_5e6f7a8b9c0d
+        motivo:
+          $ref: '#/components/schemas/MotivoReembolso'
+        monto:
+          $ref: '#/components/schemas/Monto'
+        estado:
+          $ref: '#/components/schemas/EstadoReembolso'
+        medio:
+          type: string
+          enum: [MEDIO_PAGO_ORIGINAL]
+          example: MEDIO_PAGO_ORIGINAL
+        solicitadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:00:20-03:00'
+        completadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:03:10-03:00'
+        intentos:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1
+    LiquidacionNoRetiro:
+      type: object
+      description: Reparto 70/30 de un pedido no retirado (RF-28). compensacionComercio + reembolsoVecino = montoTotal. estadoReembolso se omite si reembolsoVecino es 0.
+      required: [pedidoId, numeroPedido, montoTotal, porcentajeComercio, porcentajeReembolso, compensacionComercio, reembolsoVecino, corteCierre, liquidadoEn]
+      properties:
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        numeroPedido:
+          type: string
+          example: P-20261009-0184
+        montoTotal:
+          type: integer
+          format: int64
+          example: 2990
+        porcentajeComercio:
+          type: integer
+          format: int32
+          description: Configurable (RNF-29); v1.0 = 70.
+          example: 70
+        porcentajeReembolso:
+          type: integer
+          format: int32
+          description: Configurable (RNF-29); v1.0 = 30.
+          example: 30
+        compensacionComercio:
+          type: integer
+          format: int64
+          description: montoTotal − reembolsoVecino; acreditado como DISPONIBLE.
+          example: 2093
+        reembolsoVecino:
+          type: integer
+          format: int64
+          description: round(30 % × montoTotal), mitades hacia arriba; al medio de pago original.
+          example: 897
+        corteCierre:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:00:00-03:00'
+        liquidadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:00:20-03:00'
+        estadoReembolso:
+          $ref: '#/components/schemas/EstadoReembolso'
+    Pedido:
+      type: object
+      required: [pedidoId, numeroPedido, estado, insignia, comercio, items, total, ventana, credencialDisponible, reembolsos, creadoEn, actualizadoEn]
+      properties:
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        numeroPedido:
+          type: string
+          description: Número de pedido único, distinto de la credencial (DF-16).
+          example: P-20261009-0184
+        estado:
+          $ref: '#/components/schemas/EstadoPedido'
+        insignia:
+          type: string
+          description: Texto de la insignia de interfaz (Tabla 14).
+          example: Pagado · Pendiente de retiro
+        comercio:
+          $ref: '#/components/schemas/ComercioResumen'
+        items:
+          type: array
+          minItems: 0
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/ItemPedido'
+        total:
+          $ref: '#/components/schemas/Monto'
+        ventana:
+          $ref: '#/components/schemas/VentanaRetiro'
+        retencionExpiraEn:
+          type: string
+          format: date-time
+          description: Vencimiento de la retención más próxima del pedido. Solo si estado = RESERVADA.
+          example: '2026-10-09T19:12:00-03:00'
+        pago:
+          $ref: '#/components/schemas/InfoPago'
+        estadoFondos:
+          $ref: '#/components/schemas/EstadoFondos'
+        credencialDisponible:
+          type: boolean
+          description: '`true` solo si estado = CONFIRMADA.'
+          example: true
+        retiradoEn:
+          type: string
+          format: date-time
+          description: Solo si estado = RETIRADA.
+          example: '2026-10-09T19:31:12-03:00'
+        liquidacion:
+          $ref: '#/components/schemas/LiquidacionNoRetiro'
+        reembolsos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reembolso'
+        creadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:02:00-03:00'
+        actualizadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:06:41-03:00'
+    PaginaPedidos:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Pedido'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    Carrito:
+      type: object
+      required: [pedidos, bolsasRetenidas, maxBolsasRetenidas, total, horaServidor]
+      properties:
+        pedidos:
+          type: array
+          description: Un pedido RESERVADA por comercio (RD-08).
+          items:
+            $ref: '#/components/schemas/Pedido'
+        bolsasRetenidas:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 3
+          example: 1
+        maxBolsasRetenidas:
+          type: integer
+          format: int32
+          description: Configurable (RNF-29); v1.0 = 3.
+          example: 3
+        total:
+          $ref: '#/components/schemas/Monto'
+        horaServidor:
+          type: string
+          format: date-time
+          description: Hora del servidor para sincronizar la cuenta regresiva mm:ss (IU-05).
+          example: '2026-10-09T19:02:00-03:00'
+        proximoVencimiento:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:12:00-03:00'
+    AceptacionesPreCompra:
+      type: object
+      description: Aceptación explícita de la información al consumidor (RNF-40). Todos deben ser `true`.
+      required: [precioTotal, valorMinimo, alergenos, contenidoSorpresa, ventanaYLimiteRetiro, reglaNoRetiro7030, sinCancelacionPostPago]
+      properties:
+        precioTotal:
+          type: boolean
+          example: true
+        valorMinimo:
+          type: boolean
+          example: true
+        alergenos:
+          type: boolean
+          example: true
+        contenidoSorpresa:
+          type: boolean
+          example: true
+        ventanaYLimiteRetiro:
+          type: boolean
+          example: true
+        reglaNoRetiro7030:
+          type: boolean
+          example: true
+        sinCancelacionPostPago:
+          type: boolean
+          example: true
+    IniciarPagoRequest:
+      type: object
+      required: [aceptaciones, urlRetorno]
+      properties:
+        aceptaciones:
+          $ref: '#/components/schemas/AceptacionesPreCompra'
+        urlRetorno:
+          type: string
+          format: uri
+          description: URL (web o deep link) a la que la pasarela redirige al terminar.
+          example: salvabolsa://pedidos/9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d/pago
+    SesionPago:
+      type: object
+      required: [sesionPagoId, pedidoId, numeroPedido, monto, moneda, urlPago, expiraEn, estado]
+      properties:
+        sesionPagoId:
+          type: string
+          example: ps_7f3a9c21e4b8
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        numeroPedido:
+          type: string
+          example: P-20261009-0184
+        monto:
+          $ref: '#/components/schemas/Monto'
+        moneda:
+          type: string
+          enum: [CLP]
+          example: CLP
+        urlPago:
+          type: string
+          format: uri
+          example: https://certificacion.pasarela.example/checkout/ps_7f3a9c21e4b8
+        expiraEn:
+          type: string
+          format: date-time
+          description: Igual o anterior al vencimiento de la retención.
+          example: '2026-10-09T19:12:00-03:00'
+        estado:
+          type: string
+          enum: [CREADA]
+          example: CREADA
+    WebhookEventoPago:
+      type: object
+      required: [eventId, tipo, ocurridoEn, sesionPagoId, numeroPedido, monto, moneda]
+      properties:
+        eventId:
+          type: string
+          description: Identificador único del evento (clave de idempotencia del webhook).
+          example: evt_01JAB7K2M9Q4X8T6P3N5R1W0YZ
+        tipo:
+          type: string
+          enum: [PAGO_APROBADO, PAGO_RECHAZADO, SESION_VENCIDA, REEMBOLSO_COMPLETADO, REEMBOLSO_FALLIDO]
+          example: PAGO_APROBADO
+        ocurridoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:06:40-03:00'
+        sesionPagoId:
+          type: string
+          example: ps_7f3a9c21e4b8
+        transaccionId:
+          type: string
+          example: tx_a1b2c3d4e5f6
+        numeroPedido:
+          type: string
+          example: P-20261009-0184
+        reembolsoId:
+          type: string
+          description: Solo en eventos de reembolso.
+          example: rf_5e6f7a8b9c0d
+        monto:
+          $ref: '#/components/schemas/Monto'
+        moneda:
+          type: string
+          enum: [CLP]
+          example: CLP
+        motivoRechazo:
+          type: string
+          description: Solo en PAGO_RECHAZADO o REEMBOLSO_FALLIDO.
+          example: FONDOS_INSUFICIENTES
+    WebhookAck:
+      type: object
+      required: [eventId, resultado, efecto, procesadoEn]
+      properties:
+        eventId:
+          type: string
+          example: evt_01JAB7K2M9Q4X8T6P3N5R1W0YZ
+        resultado:
+          type: string
+          enum: [PROCESADO, DUPLICADO_IGNORADO]
+          example: PROCESADO
+        efecto:
+          type: string
+          description: Efecto de negocio aplicado (fallback determinista de RF-21).
+          enum:
+            - PEDIDO_CONFIRMADO
+            - PAGO_TARDIO_CONSOLIDADO
+            - PAGO_TARDIO_REEMBOLSO_TOTAL
+            - PAGO_RECHAZADO_REINTENTO_PERMITIDO
+            - SESION_VENCIDA_REGISTRADA
+            - REEMBOLSO_CONFIRMADO
+            - REEMBOLSO_REINTENTO_PROGRAMADO
+            - SIN_EFECTO
+          example: PEDIDO_CONFIRMADO
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        estadoPedido:
+          $ref: '#/components/schemas/EstadoPedido'
+        procesadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:06:41-03:00'
+    ResultadoLiberacionRetenciones:
+      type: object
+      required: [ejecutadoEn, pedidosAnulados, bolsasLiberadasDisponibles, bolsasLiberadasExpiradas, omitidosPorPagoConfirmado]
+      properties:
+        ejecutadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:10:15-03:00'
+        pedidosAnulados:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+          example: [9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d]
+        bolsasLiberadasDisponibles:
+          type: integer
+          format: int32
+          example: 1
+        bolsasLiberadasExpiradas:
+          type: integer
+          format: int32
+          description: Liberadas después del fin de la ventana (RD-10).
+          example: 0
+        omitidosPorPagoConfirmado:
+          type: integer
+          format: int32
+          description: Pedidos no liberados porque el pago se confirmó antes (RF-27 A1).
+          example: 0
+    ResultadoExpiracionBolsas:
+      type: object
+      required: [ejecutadoEn, publicacionesProcesadas, bolsasExpiradas]
+      properties:
+        ejecutadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T20:15:30-03:00'
+        publicacionesProcesadas:
+          type: integer
+          format: int32
+          example: 3
+        bolsasExpiradas:
+          type: integer
+          format: int32
+          example: 5
+
+    # ---------------- Retiros ----------------
+    CredencialRetiro:
+      type: object
+      required: [credencialId, pedidoId, numeroPedido, qrToken, codigoRespaldo, emitidaEn, expiraEn, vigenciaSegundos, comercio, ventana, items, venceAntesDelLimiteRetiro, almacenamientoOffline]
+      properties:
+        credencialId:
+          type: string
+          format: uuid
+          example: f0e1d2c3-b4a5-4968-8776-655443322110
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        numeroPedido:
+          type: string
+          example: P-20261009-0184
+        qrToken:
+          type: string
+          description: Token firmado (JWS) ligado al pedido y al comercio; contenido del código QR. No es medio de pago.
+          example: eyJhbGciOiJFUzI1NiIsImtpZCI6InNiLXFyLTIwMjYtMTAifQ.eyJwaWQiOiI5YjJmM2MxZCIsImNpZCI6IjFhMmIzYzRkIiwiZXhwIjoxNzYwMDU0MDAwfQ.MEUCIQDf
+        codigoRespaldo:
+          type: string
+          pattern: '^\d{6}$'
+          description: Código numérico de respaldo de 6 dígitos; misma vigencia que el QR, solo válido para el comercio del pedido (RD-09).
+          example: '482913'
+        emitidaEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:06:41-03:00'
+        expiraEn:
+          type: string
+          format: date-time
+          description: emitidaEn + 3 h (rotación).
+          example: '2026-10-09T22:06:41-03:00'
+        vigenciaSegundos:
+          type: integer
+          format: int32
+          description: Configurable (RNF-29); v1.0 = 10800 (3 h).
+          example: 10800
+        comercio:
+          $ref: '#/components/schemas/ComercioResumen'
+        ventana:
+          $ref: '#/components/schemas/VentanaRetiro'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ItemPedido'
+        venceAntesDelLimiteRetiro:
+          type: boolean
+          description: '`true` si expiraEn < limiteRetiro; la app debe pedir conexión para renovarla (RF-22 A2).'
+          example: false
+        almacenamientoOffline:
+          type: boolean
+          description: '`true`: la app móvil puede almacenarla cifrada y mostrarla sin conexión mientras esté vigente (RNF-16). La web solo la muestra con conexión.'
+          example: true
+    ValidacionPorQR:
+      type: object
+      required: [metodo, qrToken]
+      properties:
+        metodo:
+          type: string
+          enum: [QR]
+          example: QR
+        qrToken:
+          type: string
+          example: eyJhbGciOiJFUzI1NiIsImtpZCI6InNiLXFyLTIwMjYtMTAifQ.eyJwaWQiOiI5YjJmM2MxZCJ9.MEUCIQDf
+    ValidacionPorCodigo:
+      type: object
+      required: [metodo, codigoRespaldo]
+      properties:
+        metodo:
+          type: string
+          enum: [CODIGO_RESPALDO]
+          example: CODIGO_RESPALDO
+        codigoRespaldo:
+          type: string
+          pattern: '^\d{6}$'
+          description: Código numérico de 6 dígitos de la credencial vigente.
+          example: '482913'
+    SolicitudValidacionRetiro:
+      description: QR escaneado o código de respaldo de 6 dígitos (RF-13 A1).
+      oneOf:
+        - $ref: '#/components/schemas/ValidacionPorQR'
+        - $ref: '#/components/schemas/ValidacionPorCodigo'
+      discriminator:
+        propertyName: metodo
+        mapping:
+          QR: '#/components/schemas/ValidacionPorQR'
+          CODIGO_RESPALDO: '#/components/schemas/ValidacionPorCodigo'
+    VerificacionRetiro:
+      type: object
+      required: [validacionId, metodo, expiraEn, pedido]
+      properties:
+        validacionId:
+          type: string
+          format: uuid
+          example: e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b
+        metodo:
+          $ref: '#/components/schemas/MetodoValidacion'
+        expiraEn:
+          type: string
+          format: date-time
+          description: Vigencia corta (p. ej. 120 s) para confirmar la entrega.
+          example: '2026-10-09T19:32:00-03:00'
+        pedido:
+          type: object
+          required: [pedidoId, numeroPedido, vecinoNombre, items, total, ventana]
+          properties:
+            pedidoId:
+              type: string
+              format: uuid
+              example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+            numeroPedido:
+              type: string
+              example: P-20261009-0184
+            vecinoNombre:
+              type: string
+              example: Camila R.
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ItemPedido'
+            total:
+              $ref: '#/components/schemas/Monto'
+            ventana:
+              $ref: '#/components/schemas/VentanaRetiro'
+    EntregaConfirmada:
+      type: object
+      required: [pedidoId, numeroPedido, estado, retiradoEn, montoLiberado, porcentajeLiberado, estadoFondos, saldoDisponible, credencialInvalidada]
+      properties:
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        numeroPedido:
+          type: string
+          example: P-20261009-0184
+        estado:
+          type: string
+          enum: [RETIRADA]
+          example: RETIRADA
+        retiradoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:31:12-03:00'
+        montoLiberado:
+          $ref: '#/components/schemas/Monto'
+        porcentajeLiberado:
+          type: integer
+          format: int32
+          example: 100
+        estadoFondos:
+          type: string
+          enum: [DISPONIBLE]
+          example: DISPONIBLE
+        saldoDisponible:
+          type: integer
+          format: int64
+          description: Saldo disponible del comercio tras la liberación.
+          example: 8423
+        credencialInvalidada:
+          type: boolean
+          example: true
+    CierreNoRetiroRequest:
+      type: object
+      properties:
+        comercioId:
+          type: string
+          format: uuid
+          description: Limita la ejecución a un local. Si se omite, procesa todos los locales cuyo corte de cierre ya ocurrió.
+          example: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+    ResultadoCierreNoRetiro:
+      type: object
+      required: [ejecutadoEn, comerciosProcesados, liquidaciones, totalCompensado, totalReembolsado]
+      properties:
+        ejecutadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:00:20-03:00'
+        comerciosProcesados:
+          type: integer
+          format: int32
+          example: 1
+        liquidaciones:
+          type: array
+          items:
+            $ref: '#/components/schemas/LiquidacionNoRetiro'
+        totalCompensado:
+          type: integer
+          format: int64
+          example: 2093
+        totalReembolsado:
+          type: integer
+          format: int64
+          example: 897
+
+    # ---------------- Finanzas ----------------
+    PedidoPendienteRetiro:
+      type: object
+      required: [pedidoId, numeroPedido, vecinoNombre, cantidadBolsas, total, ventana]
+      properties:
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        numeroPedido:
+          type: string
+          example: P-20261009-0184
+        vecinoNombre:
+          type: string
+          example: Camila R.
+        cantidadBolsas:
+          type: integer
+          format: int32
+          example: 1
+        total:
+          $ref: '#/components/schemas/Monto'
+        ventana:
+          $ref: '#/components/schemas/VentanaRetiro'
+    ResumenSemanal:
+      type: object
+      required: [semanaInicio, semanaFin, ingresosBrutosLiberados, retirosValidados, compensacionesNoRetiro, bolsasVendidas, bolsasRetiradas, bolsasNoRetiradas, retirosPendientesHoy]
+      properties:
+        semanaInicio:
+          type: string
+          format: date-time
+          example: '2026-10-05T00:00:00-03:00'
+        semanaFin:
+          type: string
+          format: date-time
+          example: '2026-10-11T23:59:59-03:00'
+        ingresosBrutosLiberados:
+          type: integer
+          format: int64
+          description: 100 % retiros validados + 70 % No retiros liquidados en la semana (RD-11).
+          example: 5433
+        retirosValidados:
+          type: object
+          required: [cantidad, montoLiberado]
+          properties:
+            cantidad:
+              type: integer
+              format: int32
+              example: 1
+            montoLiberado:
+              type: integer
+              format: int64
+              example: 2990
+        compensacionesNoRetiro:
+          type: object
+          required: [cantidad, montoPedidos, montoLiberado]
+          properties:
+            cantidad:
+              type: integer
+              format: int32
+              example: 1
+            montoPedidos:
+              type: integer
+              format: int64
+              example: 3490
+            montoLiberado:
+              type: integer
+              format: int64
+              description: 70 % liberado al comercio.
+              example: 2443
+        bolsasVendidas:
+          type: integer
+          format: int32
+          example: 2
+        bolsasRetiradas:
+          type: integer
+          format: int32
+          example: 1
+        bolsasNoRetiradas:
+          type: integer
+          format: int32
+          example: 1
+        retirosPendientesHoy:
+          type: array
+          description: Pedidos CONFIRMADA de la jornada, ordenados por inicio de ventana.
+          items:
+            $ref: '#/components/schemas/PedidoPendienteRetiro'
+    Saldo:
+      type: object
+      required: [enCustodia, disponible, enTransferencia, totalTransferido, umbralRetiro, retiroHabilitado]
+      properties:
+        enCustodia:
+          type: integer
+          format: int64
+          example: 2990
+        disponible:
+          type: integer
+          format: int64
+          example: 5433
+        enTransferencia:
+          type: integer
+          format: int64
+          example: 0
+        totalTransferido:
+          type: integer
+          format: int64
+          example: 18750
+        umbralRetiro:
+          type: integer
+          format: int64
+          description: Configurable (RNF-29); v1.0 = 5000 CLP.
+          example: 5000
+        retiroHabilitado:
+          type: boolean
+          description: disponible ≥ umbralRetiro, cuenta de abono registrada y sin retiro en curso.
+          example: true
+        cuentaAbono:
+          $ref: '#/components/schemas/CuentaAbonoEnmascarada'
+    Movimiento:
+      type: object
+      required: [movimientoId, fecha, tipo, monto, estadoFondos]
+      properties:
+        movimientoId:
+          type: string
+          format: uuid
+          example: a9b8c7d6-e5f4-4a3b-9c2d-1e0f9a8b7c6d
+        fecha:
+          type: string
+          format: date-time
+          example: '2026-10-09T19:31:12-03:00'
+        tipo:
+          $ref: '#/components/schemas/TipoMovimiento'
+        pedidoId:
+          type: string
+          format: uuid
+          example: 9b2f3c1d-4e5a-4f6b-8c7d-1e2f3a4b5c6d
+        numeroPedido:
+          type: string
+          example: P-20261009-0184
+        retiroFondosId:
+          type: string
+          format: uuid
+          description: Solo para movimientos de transferencia.
+          example: 3f6c1a2e-8d4b-4b8e-9a51-0c7d2e6f9b10
+        monto:
+          type: integer
+          format: int64
+          description: Positivo = ingreso al saldo; negativo = salida.
+          example: 2990
+        estadoFondos:
+          $ref: '#/components/schemas/EstadoFondos'
+    PaginaMovimientos:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Movimiento'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    SolicitudRetiroFondosRequest:
+      type: object
+      required: [confirmado]
+      properties:
+        confirmado:
+          type: boolean
+          description: Debe ser `true`; confirma transferir el 100 % del saldo disponible (RF-15 paso 3).
+          example: true
+    IntentoTransferencia:
+      type: object
+      required: [intento, ejecutadoEn, resultado]
+      properties:
+        intento:
+          type: integer
+          format: int32
+          example: 1
+        ejecutadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:10:01-03:00'
+        resultado:
+          type: string
+          enum: [ACEPTADA, RECHAZADA, SIN_RESPUESTA]
+          example: ACEPTADA
+    RetiroFondos:
+      type: object
+      required: [retiroFondosId, monto, estado, cuentaDestino, solicitadoEn, intentos]
+      properties:
+        retiroFondosId:
+          type: string
+          format: uuid
+          example: 3f6c1a2e-8d4b-4b8e-9a51-0c7d2e6f9b10
+        monto:
+          type: integer
+          format: int64
+          minimum: 5000
+          description: 100 % del saldo disponible al momento de la solicitud.
+          example: 5433
+        estado:
+          $ref: '#/components/schemas/EstadoRetiroFondos'
+        cuentaDestino:
+          $ref: '#/components/schemas/CuentaAbonoEnmascarada'
+        solicitadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:10:00-03:00'
+        transferidoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:12:30-03:00'
+        transferenciaId:
+          type: string
+          example: tr_9a8b7c6d5e4f
+        intentos:
+          type: array
+          items:
+            $ref: '#/components/schemas/IntentoTransferencia'
+    PaginaRetirosFondos:
+      type: object
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RetiroFondos'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+    WebhookEventoTransferencia:
+      type: object
+      required: [eventId, tipo, ocurridoEn, transferenciaId, referencia, monto, moneda]
+      properties:
+        eventId:
+          type: string
+          example: evt_01JABB9X2C5V8B1N4M7Q0W3E6R
+        tipo:
+          type: string
+          enum: [TRANSFERENCIA_COMPLETADA, TRANSFERENCIA_FALLIDA]
+          example: TRANSFERENCIA_COMPLETADA
+        ocurridoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:12:30-03:00'
+        transferenciaId:
+          type: string
+          example: tr_9a8b7c6d5e4f
+        referencia:
+          type: string
+          format: uuid
+          description: retiroFondosId enviado al ordenar la transferencia.
+          example: 3f6c1a2e-8d4b-4b8e-9a51-0c7d2e6f9b10
+        monto:
+          $ref: '#/components/schemas/Monto'
+        moneda:
+          type: string
+          enum: [CLP]
+          example: CLP
+        motivoFallo:
+          type: string
+          example: CUENTA_DESTINO_INVALIDA
+    WebhookTransferenciaAck:
+      type: object
+      required: [eventId, resultado, estadoRetiro, procesadoEn]
+      properties:
+        eventId:
+          type: string
+          example: evt_01JABB9X2C5V8B1N4M7Q0W3E6R
+        resultado:
+          type: string
+          enum: [PROCESADO, DUPLICADO_IGNORADO]
+          example: PROCESADO
+        estadoRetiro:
+          type: string
+          description: Estado resultante; `EN_TRANSFERENCIA` si se programó un reintento (RNF-23).
+          enum: [EN_TRANSFERENCIA, TRANSFERIDO, FALLIDO_REVERTIDO]
+          example: TRANSFERIDO
+        procesadoEn:
+          type: string
+          format: date-time
+          example: '2026-10-09T21:12:31-03:00'

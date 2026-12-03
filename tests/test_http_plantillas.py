@@ -110,3 +110,23 @@ def test_listar_plantillas(comercios, firmar):
     assert {p["plantillaId"]: p["archivada"] for p in todas} == {
         activa["plantillaId"]: False, oculta["plantillaId"]: True,
     }
+
+
+@pytest.mark.skipif(os.getenv("SALVA_TEST_POSTGRES") != "1", reason="Requiere base local migrada")
+def test_editar_plantilla(comercios, firmar):
+    cliente = TestClient(app)
+    titular, otro = [firmar(*cuenta) for cuenta in comercios]
+    inicial = cliente.post(BASE, json=DATOS, headers=titular).json()
+    ruta = BASE + "/" + inicial["plantillaId"]
+    cambios = dict(nombre="Bolsa nueva", categoria="LACTEOS", descripcionContenido="Puede incluir yogur",
+                   alergenos=["LECHE_LACTOSA"], valorReferencia=2800)
+    assert cliente.put(ruta, json=cambios, headers=otro).status_code == 403
+    assert cliente.put(ruta, json={"nombre": "Parcial"}, headers=titular).status_code == 400
+    assert cliente.get(ruta, headers=titular).json() == inicial
+    assert cliente.put(BASE + "/" + str(uuid4()), json=cambios, headers=titular).status_code == 404
+    resultado = cliente.put(ruta, json=cambios, headers=titular)
+    assert resultado.status_code == 200
+    editada = resultado.json()
+    assert editada == inicial | cambios | {"actualizadaEn": editada["actualizadaEn"]}
+    assert editada["actualizadaEn"] > inicial["actualizadaEn"]
+    assert cliente.get(ruta, headers=titular).json() == editada

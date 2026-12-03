@@ -66,3 +66,16 @@ def listar(incluirArchivadas: bool = False, comercio: UUID = Depends(comercio_ac
             ORDER BY p.creada_at, p.id
         """, (comercio, incluirArchivadas))
         return [convertir(fila) for fila in filas]
+
+
+@router.put("/{plantillaId}", response_model=PlantillaSalida, operation_id="editarPlantilla")
+def editar(plantillaId: UUID, datos: PlantillaEntrada, comercio: UUID = Depends(comercio_actual)):
+    with psycopg.connect(row_factory=dict_row) as conn:
+        conn.execute("""
+            UPDATE salvabolsa.plantillas_bolsa
+               SET categoria_id=(SELECT id FROM salvabolsa.categorias WHERE nombre=%s),
+                   nombre=%s, contenido_posible=%s, alergenos=%s, valor_referencia_clp=%s
+             WHERE id=%s AND comercio_id=%s
+        """, (CATEGORIAS[datos.categoria], datos.nombre, datos.descripcionContenido,
+              json.dumps(datos.alergenos), datos.valorReferencia, plantillaId, comercio))
+        return leer(conn, plantillaId, comercio)

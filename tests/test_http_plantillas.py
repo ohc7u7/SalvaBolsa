@@ -179,3 +179,19 @@ def test_publicacion_conserva_datos_originales(comercios, firmar, monkeypatch):
         from psycopg.rows import tuple_row
         conn.row_factory = tuple_row
         assert conn.execute(consulta, (publicacion,)).fetchone() == original
+
+
+@pytest.mark.skipif(os.getenv("SALVA_TEST_POSTGRES") != "1", reason="Requiere base local migrada")
+def test_editar_plantilla_archivada(comercios, firmar):
+    cliente = TestClient(app)
+    titular, otro = [firmar(*cuenta) for cuenta in comercios]
+    inicial = cliente.post(BASE, json=DATOS, headers=titular).json()
+    ruta = BASE + "/" + inicial["plantillaId"]
+    archivo = cliente.post(ruta + "/archivar", headers=titular)
+    archivo.raise_for_status()
+    cambios = DATOS | {"nombre": "Nombre nuevo"}
+    assert cliente.put(ruta, json=cambios, headers=otro).status_code == 403
+    respuesta = cliente.put(ruta, json=cambios, headers=titular)
+    assert respuesta.status_code == 409
+    assert respuesta.json()["code"] == "TRANSICION_NO_PERMITIDA"
+    assert cliente.get(ruta, headers=titular).json() == archivo.json()

@@ -77,10 +77,13 @@ def editar(plantillaId: UUID, datos: PlantillaEntrada, comercio: UUID = Depends(
             UPDATE salvabolsa.plantillas_bolsa
                SET categoria_id=(SELECT id FROM salvabolsa.categorias WHERE nombre=%s),
                    nombre=%s, contenido_posible=%s, alergenos=%s, valor_referencia_clp=%s
-             WHERE id=%s AND comercio_id=%s
+             WHERE id=%s AND comercio_id=%s AND archivada_at IS NULL
         """, (CATEGORIAS[datos.categoria], datos.nombre, datos.descripcionContenido,
               json.dumps(datos.alergenos), datos.valorReferencia, plantillaId, comercio))
-        return leer(conn, plantillaId, comercio)
+        plantilla = leer(conn, plantillaId, comercio)
+        if plantilla.archivada:
+            raise ErrorAPI(409, "TRANSICION_NO_PERMITIDA", "No es posible editar una plantilla archivada")
+        return plantilla
 
 
 @router.post("/{plantillaId}/archivar", response_model=PlantillaSalida, operation_id="archivarPlantilla")

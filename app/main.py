@@ -13,3 +13,11 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "X-Idempotency-Key"],
 )
+
+from fastapi.exceptions import RequestValidationError
+from .rutas_plantillas import router
+from .sesion import ErrorAPI, respuesta_error, esquema_invalido
+
+app.add_exception_handler(ErrorAPI, respuesta_error)
+app.add_exception_handler(RequestValidationError, esquema_invalido)
+app.include_router(router)

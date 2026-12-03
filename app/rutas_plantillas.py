@@ -1,0 +1,52 @@
+import json
+from uuid import UUID
+
+import psycopg
+from fastapi import APIRouter, Depends
+from psycopg.rows import dict_row
+
+from .plantillas import PlantillaEntrada, PlantillaSalida
+from .sesion import ErrorAPI, comercio_actual
+
+router = APIRouter(prefix="/comercios/me/plantillas", tags=["Bolsas"])
+CATEGORIAS = {
+    "LACTEOS": "Lácteos", "PANADERIA_PASTELERIA": "Panadería y pastelería",
+    "ABARROTES": "Abarrotes", "FIAMBRERIA": "Fiambrería", "FRUTAS_VERDURAS": "Frutas y verduras",
+}
+
+
+def leer(conn, plantilla_id, comercio):
+    fila = conn.execute("""
+        SELECT p.id AS "plantillaId", p.comercio_id, p.nombre, c.nombre AS categoria,
+               p.contenido_posible AS "descripcionContenido", p.alergenos,
+               p.valor_referencia_clp AS "valorReferencia", p.archivada_at IS NOT NULL AS archivada,
+               p.creada_at AS "creadaEn", p.actualizada_at AS "actualizadaEn"
+          FROM salvabolsa.plantillas_bolsa p JOIN salvabolsa.categorias c ON c.id=p.categoria_id
+         WHERE p.id=%s
+    """, (plantilla_id,)).fetchone()
+    if fila is None:
+        raise ErrorAPI(404, "RECURSO_NO_ENCONTRADO", "No se encontró la plantilla.")
+    if fila.pop("comercio_id") != comercio:
+        raise ErrorAPI(403, "RECURSO_AJENO", "La plantilla pertenece a otro comercio.")
+    fila["alergenos"] = json.loads(fila["alergenos"])
+    fila["categoria"] = next(codigo for codigo, nombre in CATEGORIAS.items() if nombre == fila["categoria"])
+    return PlantillaSalida.model_validate(fila)
+
+
+@router.post("", response_model=PlantillaSalida, status_code=201, operation_id="crearPlantilla")
+def crear(datos: PlantillaEntrada, comercio: UUID = Depends(comercio_actual)):
+    with psycopg.connect(row_factory=dict_row) as conn:
+        fila = conn.execute("""
+            INSERT INTO salvabolsa.plantillas_bolsa
+                (comercio_id, categoria_id, nombre, contenido_posible, alergenos, valor_referencia_clp)
+            VALUES (%s, (SELECT id FROM salvabolsa.categorias WHERE nombre=%s), %s, %s, %s, %s)
+            RETURNING id
+        """, (comercio, CATEGORIAS[datos.categoria], datos.nombre, datos.descripcionContenido,
+              json.dumps(datos.alergenos), datos.valorReferencia)).fetchone()
+        return leer(conn, fila["id"], comercio)
+
+
+@router.get("/{plantillaId}", response_model=PlantillaSalida, operation_id="obtenerPlantilla")
+def obtener(plantillaId: UUID, comercio: UUID = Depends(comercio_actual)):
+    with psycopg.connect(row_factory=dict_row) as conn:
+        return leer(conn, plantillaId, comercio)

@@ -7,8 +7,6 @@ __pycache__/
 # Material local de desarrollo
 /contracts/
 /respaldos-locales/
-/notas-locales/
-/COORDINACION.md
 *.dump
 *.pem
 *.key

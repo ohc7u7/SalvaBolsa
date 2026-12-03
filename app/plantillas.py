@@ -1,6 +1,8 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 Categoria = Literal["LACTEOS", "PANADERIA_PASTELERIA", "ABARROTES", "FIAMBRERIA", "FRUTAS_VERDURAS"]
 Alergeno = Literal[
@@ -24,3 +26,10 @@ class PlantillaEntrada(BaseModel):
         if "SIN_ALERGENOS_DECLARADOS" in valores and len(valores) > 1:
             raise ValueError("La declaración sin alérgenos debe ir sola")
         return valores
+
+
+class PlantillaSalida(PlantillaEntrada):
+    plantillaId: UUID
+    archivada: bool
+    creadaEn: AwareDatetime
+    actualizadaEn: AwareDatetime

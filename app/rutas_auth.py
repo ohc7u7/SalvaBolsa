@@ -4,6 +4,9 @@ from fastapi.security import HTTPAuthorizationCredentials
 from .esquemas_auth import LoginRequest, RefreshRequest, TokenResponse
 from .sesion import ErrorAPI, sesion_verificada
 from .servicios import sesiones
+from .servicios import registro
+from .esquemas_auth import (RegistroVecinoRequest, TokenEnlaceRequest, EmailRequest,
+                            CuentaRegistrada, MensajeGenerico)
 
 
 def autorizacion_opcional(request: Request):
@@ -13,10 +16,31 @@ def autorizacion_opcional(request: Request):
     esquema, separador, credencial = valor.partition(" ")
     if esquema.lower() != "bearer" or not separador or not credencial.strip():
         raise ErrorAPI(401, "CREDENCIALES_INVALIDAS", "La credencial no es válida.")
-    sesion_verificada(HTTPAuthorizationCredentials(scheme=esquema, credentials=credencial))
+    return sesion_verificada(HTTPAuthorizationCredentials(scheme=esquema, credentials=credencial))
 
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+
+
+@router.post("/registro/vecino", operation_id="registrarVecino", status_code=201,
+             response_model=CuentaRegistrada)
+def registrar_vecino(datos: RegistroVecinoRequest, claims=Depends(autorizacion_opcional)):
+    if claims is not None:
+        raise ErrorAPI(403, "SESION_YA_INICIADA", "Ya existe una sesión iniciada.")
+    return registro.registrar_vecino(datos)
+
+
+@router.post("/verificacion-email/confirmar", operation_id="confirmarVerificacionEmail",
+             response_model=CuentaRegistrada, dependencies=[Depends(autorizacion_opcional)])
+def confirmar_verificacion_email(datos: TokenEnlaceRequest):
+    return registro.confirmar(datos.token)
+
+
+@router.post("/verificacion-email/reenviar", operation_id="reenviarVerificacionEmail",
+             status_code=202, response_model=MensajeGenerico,
+             dependencies=[Depends(autorizacion_opcional)])
+def reenviar_verificacion_email(datos: EmailRequest):
+    return registro.reenviar(datos.email)
 
 
 @router.post("/login", operation_id="iniciarSesion", response_model=TokenResponse,

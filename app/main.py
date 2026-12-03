@@ -1,6 +1,8 @@
 import os
 
-from fastapi import FastAPI
+import psycopg
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi.exceptions import RequestValidationError
@@ -19,6 +21,11 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "X-Idempotency-Key"],
 )
+
+@app.exception_handler(psycopg.OperationalError)
+def error_conexion(request: Request, exc: psycopg.OperationalError):
+    return respuesta_error(request, ErrorAPI(500, "ERROR_INTERNO", "No se pudo completar la solicitud."))
+
 
 app.add_exception_handler(ErrorAPI, respuesta_error)
 app.add_exception_handler(RequestValidationError, esquema_invalido)

@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
-from .sesion import ErrorAPI, comercio_actual
+from .nucleo.errores import ErrorAPI
+from .nucleo.sesion import comercio_actual
 
 router = APIRouter(tags=["Bolsas"])
 SANTIAGO = ZoneInfo("America/Santiago")

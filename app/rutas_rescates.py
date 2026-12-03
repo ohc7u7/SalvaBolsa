@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from .historial import movimientos_de_pagina, pagina_de_pedidos
-from .sesion import vecino_actual
+from .nucleo.sesion import vecino_actual
 from .vista_pedido import presentar_pedido
 
 router = APIRouter(prefix="/vecinos/me")

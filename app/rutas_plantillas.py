@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends
 from psycopg.rows import dict_row
 
 from .plantillas import PlantillaEntrada, PlantillaSalida
-from .sesion import ErrorAPI, comercio_actual
+from .nucleo.errores import ErrorAPI
+from .nucleo.sesion import comercio_actual
 
 router = APIRouter(prefix="/comercios/me/plantillas", tags=["Bolsas"])
 CATEGORIAS = {

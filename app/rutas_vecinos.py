@@ -8,7 +8,8 @@ from pydantic import BaseModel
 
 from .cambios_perfil import CambiosPerfil, PreferenciasVecino
 
-from .sesion import ErrorAPI, vecino_actual
+from .nucleo.errores import ErrorAPI
+from .nucleo.sesion import vecino_actual
 
 router = APIRouter(prefix="/vecinos", tags=["Auth"])
 

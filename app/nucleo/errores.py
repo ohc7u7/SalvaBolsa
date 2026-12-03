@@ -1,15 +1,11 @@
 from datetime import datetime
-from os import getenv
-from uuid import UUID
-
-import jwt
-from fastapi import Depends, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from zoneinfo import ZoneInfo
 
-bearer = HTTPBearer(auto_error=False)
+import psycopg
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 
 class ErrorAPI(Exception):
@@ -48,32 +44,24 @@ def esquema_invalido(request: Request, error: RequestValidationError):
     return respuesta_error(request, ErrorAPI(400, "VALIDACION_ESQUEMA", "Revisa los campos enviados.", detalles))
 
 
-def sesion_verificada(token: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:
-    if token is None:
-        raise ErrorAPI(401, "NO_AUTENTICADO", "Inicia sesión para continuar.")
-    clave = getenv("SALVABOLSA_JWT_PUBLIC_KEY")
-    if not clave:
-        raise ErrorAPI(500, "ERROR_INTERNO", "La verificación de sesión no está configurada.")
-    try:
-        claims = jwt.decode(token.credentials, clave, algorithms=["RS256"],
-                            options={"require": ["sub", "rol", "exp"]})
-        claims["sub"] = UUID(claims["sub"])
-        if claims["rol"] == "COMERCIANTE":
-            claims["cid"] = UUID(claims["cid"])
-        return claims
-    except jwt.ExpiredSignatureError:
-        raise ErrorAPI(401, "TOKEN_EXPIRADO", "La sesión ha expirado.") from None
-    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError, AttributeError):
-        raise ErrorAPI(401, "CREDENCIALES_INVALIDAS", "La credencial no es válida.") from None
+def ruta_desconocida(request: Request, exc: HTTPException):
+    return respuesta_error(request, ErrorAPI(404, "RECURSO_NO_ENCONTRADO", "No se encontró la ruta."))
 
 
-def comercio_actual(claims: dict = Depends(sesion_verificada)) -> UUID:
-    if claims["rol"] != "COMERCIANTE":
-        raise ErrorAPI(403, "ROL_NO_PERMITIDO", "Se requiere una cuenta de comercio.")
-    return claims["cid"]
+def metodo_incorrecto(request: Request, exc: HTTPException):
+    respuesta = respuesta_error(request, ErrorAPI(405, "METODO_NO_PERMITIDO", "El método no está permitido."))
+    respuesta.headers.update(exc.headers or {})
+    return respuesta
 
 
-def vecino_actual(claims: dict = Depends(sesion_verificada)) -> UUID:
-    if claims["rol"] != "VECINO":
-        raise ErrorAPI(403, "ROL_NO_PERMITIDO", "Se requiere una cuenta de vecino.")
-    return claims["sub"]
+def error_interno(request: Request, exc: Exception):
+    return respuesta_error(request, ErrorAPI(500, "ERROR_INTERNO", "No se pudo completar la solicitud."))
+
+
+def registrar_errores(app: FastAPI):
+    app.add_exception_handler(404, ruta_desconocida)
+    app.add_exception_handler(405, metodo_incorrecto)
+    app.add_exception_handler(Exception, error_interno)
+    app.add_exception_handler(psycopg.OperationalError, error_interno)
+    app.add_exception_handler(ErrorAPI, respuesta_error)
+    app.add_exception_handler(RequestValidationError, esquema_invalido)

@@ -1,4 +1,4 @@
-# Integración de plantillas (RF-07)
+# Integración de plantillas
 
 El comercio crea una plantilla con POST /comercios/me/plantillas (201) y la
 consulta con GET /comercios/me/plantillas/{plantillaId} (200). Ambas operaciones
@@ -25,7 +25,7 @@ configuran psycopg. El valor de referencia se almacena en pesos enteros.
 El adaptador de esta rama acepta tokens RS256 con sub y cid de tipo UUID,
 rol COMERCIANTE y exp vigente. Configurar SALVABOLSA_JWT_PUBLIC_KEY con el
 contenido PEM de la clave pública del emisor. Las claves privadas corresponden
-al emisor. T17 debe confirmar el perfil de firma y los controles de sesión
+al emisor. El equipo de autenticación debe confirmar el algoritmo de firma y los controles de sesión
 antes de la integración con el login real; el contrato solo prescribe JWT y
 sus claims. Para cambiar de verificador, integrar la dependencia comercio_actual.
 

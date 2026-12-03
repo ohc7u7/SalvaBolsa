@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.detalle_publicacion import condiciones_de_compra
+from app.servicios.detalle_publicacion import condiciones_de_compra
 
 
 @pytest.mark.parametrize("valor,precio,descuento", [(9500, 2990, 69), (8000, 3000, 63)])

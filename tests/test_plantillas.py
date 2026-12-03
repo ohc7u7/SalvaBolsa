@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.plantillas import PlantillaEntrada
+from app.esquemas.plantillas import PlantillaEntrada
 
 
 def datos():
@@ -28,7 +28,7 @@ def test_admite_limites_y_declaracion_sin_alergenos():
 
 
 def test_salida_conserva_identidad_y_fechas_con_zona():
-    from app.plantillas import PlantillaSalida
+    from app.esquemas.plantillas import PlantillaSalida
 
     entrada = datos() | dict(plantillaId="2a7c9e10-3b4d-4e5f-8a6b-7c8d9e0f1a2b",
                              archivada=False, creadaEn="2026-12-02T17:00:00-03:00",

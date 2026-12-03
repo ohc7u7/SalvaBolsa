@@ -1,5 +1,5 @@
 from .historial import ESTADOS
-from .rutas_plantillas import CODIGO_POR_CATEGORIA
+from .esquemas.categorias import CODIGO_POR_CATEGORIA
 from .nucleo.errores import ErrorAPI
 
 ESTADO_API = {interno: externo for externo, interno in ESTADOS.items()}

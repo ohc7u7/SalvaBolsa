@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .nucleo.configuracion import origenes_web
 from .nucleo.errores import registrar_errores
-from .rutas_rescates import router as rescates
+from .controladores.rescates import router as rescates
 from .controladores.perfil import router as vecinos
 from .controladores.catalogo import router as catalogo
 

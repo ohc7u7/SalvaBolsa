@@ -93,7 +93,7 @@ def test_metricas_usan_precios_de_cada_unidad_retirada(pedidos, firmar):
 
 
 def test_pagina_de_pedidos_respeta_grupo_estado_y_vecino(pedidos):
-    from app.historial import pagina_de_pedidos
+    from app.servicios.compras_pagos import pagina_de_pedidos
 
     (titular, otro), agregar = pedidos
     activo = agregar(titular, "CONFIRMADO", [3000])
@@ -111,7 +111,8 @@ def test_pagina_de_pedidos_respeta_grupo_estado_y_vecino(pedidos):
 
 
 def test_cinco_pedidos_sin_duplicados_y_con_importes_historicos(pedidos):
-    from app.historial import pagina_de_pedidos, movimientos_de_pagina
+    from app.repositorios.pedidos import movimientos_de_pagina
+    from app.servicios.compras_pagos import pagina_de_pedidos
 
     (vecino, otro), agregar = pedidos
     propios = {agregar(vecino, "CONFIRMADO", [1000, 1200, 1500]) for _ in range(5)}
@@ -136,7 +137,7 @@ def test_cinco_pedidos_sin_duplicados_y_con_importes_historicos(pedidos):
 
 
 def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos, firmar):
-    from app.historial import movimientos_de_pagina
+    from app.repositorios.pedidos import movimientos_de_pagina
 
     (vecino, otro), agregar = pedidos
     pedido = agregar(vecino, "NO_RETIRADO", [1995])

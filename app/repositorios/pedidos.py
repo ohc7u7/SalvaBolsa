@@ -1,25 +1,14 @@
-ESTADOS = {
-    "RESERVADA": "EN_CARRITO",
-    "CONFIRMADA": "CONFIRMADO",
-    "RETIRADA": "RETIRADO",
-    "EXPIRADA_NO_SHOW": "NO_RETIRADO",
-    "ANULADA": "ANULADO",
-    "CANCELADA_REEMBOLSADA": "CANCELADO_REEMBOLSO",
-}
-
-ACTIVOS = {"RESERVADA", "CONFIRMADA"}
-GRUPOS = {
-    "ACTIVOS": ACTIVOS,
-    "HISTORIAL": ESTADOS.keys() - ACTIVOS,
-    "TODOS": set(ESTADOS),
-}
+def metricas(conn, usuario):
+    return conn.execute("""
+        SELECT count(*) AS "bolsasRescatadas",
+               coalesce(sum(d.valor_minimo_clp - d.precio_clp), 0) AS "ahorroAcumulado"
+        FROM salvabolsa.pedidos p JOIN salvabolsa.detalles_pedido d ON d.pedido_id=p.id
+        WHERE p.vecino_id=%s AND p.estado='RETIRADO' AND d.quitado_at IS NULL
+    """, (usuario,)).fetchone()
 
 
-def pagina_de_pedidos(conn, vecino, grupo, estados, pagina, tamano):
-    seleccion = GRUPOS[grupo]
-    if estados:
-        seleccion = seleccion.intersection(estados)
-    filtro = (vecino, [ESTADOS[estado] for estado in seleccion])
+def pagina(conn, vecino, estados, pagina, tamano):
+    filtro = (vecino, estados)
     # La cuenta y la página comparten una sola lectura, incluso si la página está vacía.
     filas = conn.execute("""
         WITH propios AS (

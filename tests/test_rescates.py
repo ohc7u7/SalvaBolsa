@@ -90,3 +90,21 @@ def test_metricas_usan_precios_de_cada_unidad_retirada(pedidos, firmar):
     for estado in ["EN_CARRITO", "CONFIRMADO", "NO_RETIRADO", "ANULADO", "CANCELADO_REEMBOLSO"]:
         agregar(titular, estado, [2000])
     assert cliente.get(ruta, headers=cabecera).json() == {"bolsasRescatadas": 2, "ahorroAcumulado": 11510}
+
+
+def test_pagina_de_pedidos_respeta_grupo_estado_y_vecino(pedidos):
+    from app.historial import pagina_de_pedidos
+
+    (titular, otro), agregar = pedidos
+    activo = agregar(titular, "CONFIRMADO", [3000])
+    retirado = agregar(titular, "RETIRADO", [4000])
+    agregar(otro, "CONFIRMADO", [3500])
+    with psycopg.connect(row_factory=dict_row) as conn:
+        filas, total = pagina_de_pedidos(conn, titular, "ACTIVOS", [], 0, 20)
+        assert total == 1 and filas[0]["id"] == activo
+        filas, total = pagina_de_pedidos(conn, titular, "HISTORIAL", ["RETIRADA"], 0, 20)
+        assert total == 1 and filas[0]["id"] == retirado
+        filas, total = pagina_de_pedidos(conn, titular, "TODOS", [], 3, 1)
+        assert filas == [] and total == 2
+        filas, total = pagina_de_pedidos(conn, titular, "ACTIVOS", ["RETIRADA"], 0, 20)
+        assert filas == [] and total == 0

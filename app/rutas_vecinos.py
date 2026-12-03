@@ -1,19 +1,16 @@
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends
 from psycopg.rows import dict_row
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
+
+from .cambios_perfil import PreferenciasVecino
 
 from .sesion import ErrorAPI, vecino_actual
 
 router = APIRouter(prefix="/vecinos", tags=["Auth"])
-
-
-class PreferenciasVecino(BaseModel):
-    anticipacionRecordatorioMin: int
-    canales: Annotated[list[Literal["EMAIL", "SMS", "PUSH"]], Field(min_length=1)]
 
 
 class PerfilVecino(BaseModel):

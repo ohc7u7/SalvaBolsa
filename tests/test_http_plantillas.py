@@ -1,12 +1,8 @@
 import os
-import time
 from uuid import uuid4
 
-import jwt
 import psycopg
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -15,20 +11,6 @@ BASE = "/comercios/me/plantillas"
 DATOS = {"nombre": "Pan del día", "categoria": "PANADERIA_PASTELERIA",
          "descripcionContenido": "Puede incluir hallullas", "alergenos": ["GLUTEN", "HUEVO"],
          "valorReferencia": 9500}
-
-
-@pytest.fixture
-def firmar(monkeypatch):
-    clave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    publica = clave.public_key().public_bytes(serialization.Encoding.PEM,
-                                              serialization.PublicFormat.SubjectPublicKeyInfo)
-    monkeypatch.setenv("SALVABOLSA_JWT_PUBLIC_KEY", publica.decode())
-
-    def cabecera(sub, cid, rol="COMERCIANTE", segundos=120):
-        claims = {"sub": str(sub), "cid": str(cid), "rol": rol, "exp": int(time.time()) + segundos}
-        return {"Authorization": "Bearer " + jwt.encode(claims, clave, algorithm="RS256")}
-
-    return cabecera
 
 
 def test_sesion_y_validacion_http(firmar):

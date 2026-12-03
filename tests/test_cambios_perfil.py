@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.cambios_perfil import CambiosPerfil
+from app.esquemas.perfil import CambiosPerfil
 
 
 @pytest.mark.parametrize("datos", [

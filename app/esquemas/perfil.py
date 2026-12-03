@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -37,3 +38,15 @@ class CambiosPerfil(BaseModel):
         if not self.model_fields_set or any(getattr(self, campo) is None for campo in self.model_fields_set):
             raise ValueError("Envía al menos un campo con valor.")
         return self
+
+
+class PerfilVecino(BaseModel):
+    usuarioId: UUID
+    nombre: str
+    email: str
+    telefono: str
+    comuna: Literal["TEMUCO", "PADRE_LAS_CASAS"]
+    barrio: str | None = None
+    estado: Literal["ACTIVA", "PENDIENTE_VERIFICACION", "BLOQUEADA_TEMPORAL"]
+    preferencias: PreferenciasVecino
+    emailPendienteVerificacion: str | None = None

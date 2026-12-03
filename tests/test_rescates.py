@@ -242,3 +242,21 @@ def test_anulado_recupera_tres_quitadas_y_excluye_vacios(pedidos, firmar):
     pagina = respuesta.json()
     assert pagina["meta"]["totalItems"] == 1
     assert [i["precioRemate"] for i in pagina["items"][0]["items"]] == [4000, 3000, 2000]
+
+
+@pytest.mark.parametrize("segundos,esperado", [(-1, "DISPONIBLE"), (0, "EXPIRADA")])
+def test_fecha_del_detalle_quitado_suple_el_cierre_de_la_reserva(pedidos, firmar, segundos, esperado):
+    (vecino, _), agregar = pedidos
+    pedido = agregar(vecino, "ANULADO", [3000])
+    with psycopg.connect() as conn:
+        conn.execute("""
+            UPDATE detalles_pedido d SET quitado_at=p.fin_at + %s * interval '1 second'
+            FROM publicaciones p WHERE p.id=d.publicacion_id AND d.pedido_id=%s
+        """, (segundos, pedido))
+        conn.execute("""
+            UPDATE reservas r SET estado='LIBERADA', cerrada_at=NULL
+            FROM detalles_pedido d WHERE r.detalle_id=d.id AND d.pedido_id=%s
+        """, (pedido,))
+    res = TestClient(app).get("/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
+    assert res.status_code == 200
+    assert res.json()["items"][0]["items"][0]["estadoBolsa"] == esperado

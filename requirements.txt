@@ -18,10 +18,14 @@ certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
+cffi==2.1.1
+    # via cryptography
 click==8.5.1
     # via uvicorn
 colorama==0.4.6
     # via pytest
+cryptography==51.0.0
+    # via pyjwt
 fastapi==0.165.0
     # via -r requirements.in
 h11==0.16.0
@@ -66,6 +70,8 @@ psycopg==3.3.9
     # via -r requirements.in
 psycopg-binary==3.3.9
     # via psycopg
+pycparser==3.12
+    # via cffi
 pydantic==2.14.4
     # via
     #   fastapi
@@ -80,6 +86,8 @@ pydantic-settings==2.16.3
     #   openapi-spec-validator
 pygments==2.21.0
     # via pytest
+pyjwt==2.15.1
+    # via -r requirements.in
 pytest==9.2.0
     # via -r requirements.in
 python-dotenv==1.2.4

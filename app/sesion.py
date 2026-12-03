@@ -1,0 +1,49 @@
+from datetime import datetime
+from os import getenv
+from uuid import UUID
+
+import jwt
+from fastapi import Depends, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from zoneinfo import ZoneInfo
+
+bearer = HTTPBearer(auto_error=False)
+
+
+class ErrorAPI(Exception):
+    def __init__(self, estado, codigo, mensaje):
+        self.estado = estado
+        self.codigo = codigo
+        self.mensaje = mensaje
+
+
+def respuesta_error(request: Request, error: ErrorAPI):
+    return JSONResponse(status_code=error.estado, content={
+        "code": error.codigo, "message": error.mensaje, "details": [],
+        "timestamp": datetime.now(ZoneInfo("America/Santiago")).isoformat(),
+    })
+
+
+def esquema_invalido(request: Request, error: RequestValidationError):
+    return respuesta_error(request, ErrorAPI(400, "VALIDACION_ESQUEMA", "Revisa los campos enviados."))
+
+
+def comercio_actual(token: HTTPAuthorizationCredentials | None = Depends(bearer)) -> UUID:
+    if token is None:
+        raise ErrorAPI(401, "NO_AUTENTICADO", "Inicia sesión para continuar.")
+    clave = getenv("SALVABOLSA_JWT_PUBLIC_KEY")
+    if not clave:
+        raise ErrorAPI(500, "ERROR_INTERNO", "La verificación de sesión no está configurada.")
+    try:
+        claims = jwt.decode(token.credentials, clave, algorithms=["RS256"],
+                            options={"require": ["sub", "rol", "exp"]})
+        UUID(claims["sub"])
+        if claims["rol"] != "COMERCIANTE":
+            raise ErrorAPI(403, "ROL_NO_PERMITIDO", "Se requiere una cuenta de comercio.")
+        return UUID(claims["cid"])
+    except jwt.ExpiredSignatureError:
+        raise ErrorAPI(401, "TOKEN_EXPIRADO", "La sesión ha expirado.") from None
+    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError, AttributeError):
+        raise ErrorAPI(401, "CREDENCIALES_INVALIDAS", "La credencial no es válida.") from None

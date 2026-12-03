@@ -34,3 +34,14 @@ def test_fechas_al_crear_editar_y_archivar():
             assert original == creada
             assert nueva > actualizada
             actualizada = nueva
+
+
+@pytest.mark.skipif(os.getenv("SALVA_TEST_POSTGRES") != "1", reason="Requiere PostgreSQL")
+def test_conexiones_usan_el_esquema_del_backend():
+    from app.nucleo.conexion import conexion, lectura_consistente
+
+    for conectar in (conexion, lectura_consistente):
+        with conectar() as conn:
+            assert conn.execute("SHOW search_path").fetchone()["search_path"] == "salvabolsa,public"
+            if conectar == lectura_consistente:
+                assert conn.execute("SHOW transaction_isolation").fetchone()["transaction_isolation"] == "repeatable read"

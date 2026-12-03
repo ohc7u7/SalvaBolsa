@@ -3,3 +3,12 @@ __pycache__/
 .pytest_cache/
 .env
 *.pgpass
+
+# Material local de desarrollo
+/contracts/
+/respaldos-locales/
+/notas-locales/
+/COORDINACION.md
+*.dump
+*.pem
+*.key

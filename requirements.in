@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+psycopg[binary]
+pytest
+httpx
+openapi-spec-validator

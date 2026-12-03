@@ -15,19 +15,25 @@ CATEGORIAS = {
 }
 
 
-def leer(conn, plantilla_id, comercio):
-    fila = conn.execute("""
+CONSULTA_PLANTILLAS = """
         SELECT p.id AS "plantillaId", p.comercio_id, p.nombre, c.nombre AS categoria,
                p.contenido_posible AS "descripcionContenido", p.alergenos,
                p.valor_referencia_clp AS "valorReferencia", p.archivada_at IS NOT NULL AS archivada,
                p.creada_at AS "creadaEn", p.actualizada_at AS "actualizadaEn"
           FROM salvabolsa.plantillas_bolsa p JOIN salvabolsa.categorias c ON c.id=p.categoria_id
-         WHERE p.id=%s
-    """, (plantilla_id,)).fetchone()
+"""
+
+
+def leer(conn, plantilla_id, comercio):
+    fila = conn.execute(CONSULTA_PLANTILLAS + " WHERE p.id=%s", (plantilla_id,)).fetchone()
     if fila is None:
         raise ErrorAPI(404, "RECURSO_NO_ENCONTRADO", "No se encontró la plantilla.")
-    if fila.pop("comercio_id") != comercio:
+    if fila["comercio_id"] != comercio:
         raise ErrorAPI(403, "RECURSO_AJENO", "La plantilla pertenece a otro comercio.")
+    return convertir(fila)
+
+
+def convertir(fila):
     fila["alergenos"] = json.loads(fila["alergenos"])
     fila["categoria"] = next(codigo for codigo, nombre in CATEGORIAS.items() if nombre == fila["categoria"])
     return PlantillaSalida.model_validate(fila)
@@ -50,3 +56,13 @@ def crear(datos: PlantillaEntrada, comercio: UUID = Depends(comercio_actual)):
 def obtener(plantillaId: UUID, comercio: UUID = Depends(comercio_actual)):
     with psycopg.connect(row_factory=dict_row) as conn:
         return leer(conn, plantillaId, comercio)
+
+
+@router.get("", response_model=list[PlantillaSalida], operation_id="listarPlantillas")
+def listar(incluirArchivadas: bool = False, comercio: UUID = Depends(comercio_actual)):
+    with psycopg.connect(row_factory=dict_row) as conn:
+        filas = conn.execute(CONSULTA_PLANTILLAS + """
+            WHERE p.comercio_id=%s AND (%s OR p.archivada_at IS NULL)
+            ORDER BY p.creada_at, p.id
+        """, (comercio, incluirArchivadas))
+        return [convertir(fila) for fila in filas]

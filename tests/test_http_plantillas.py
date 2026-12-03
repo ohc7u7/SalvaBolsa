@@ -92,3 +92,21 @@ def test_crear_consultar_y_aislar(comercios, firmar):
     assert (ajena.status_code, ajena.json()["code"]) == (403, "RECURSO_AJENO")
     ausente = cliente.get(BASE + "/" + str(uuid4()), headers=titular)
     assert (ausente.status_code, ausente.json()["code"]) == (404, "RECURSO_NO_ENCONTRADO")
+
+
+@pytest.mark.skipif(os.getenv("SALVA_TEST_POSTGRES") != "1", reason="Requiere base local migrada")
+def test_listar_plantillas(comercios, firmar):
+    cliente = TestClient(app)
+    titular, otro = [firmar(*cuenta) for cuenta in comercios]
+    assert cliente.get(BASE, headers=titular).json() == []
+    activa = cliente.post(BASE, json=DATOS, headers=titular).json()
+    oculta = cliente.post(BASE, json=DATOS, headers=titular).json()
+    cliente.post(BASE, json=DATOS, headers=otro).raise_for_status()
+    with psycopg.connect() as conn:
+        conn.execute("UPDATE salvabolsa.plantillas_bolsa SET archivada_at=now() WHERE id=%s",
+                     (oculta["plantillaId"],))
+    assert cliente.get(BASE, headers=titular).json() == [activa]
+    todas = cliente.get(BASE, params={"incluirArchivadas": "true"}, headers=titular).json()
+    assert {p["plantillaId"]: p["archivada"] for p in todas} == {
+        activa["plantillaId"]: False, oculta["plantillaId"]: True,
+    }

@@ -12,6 +12,7 @@ from .rutas_auth import router as auth
 from .rutas_vecinos import router as vecinos
 from .rutas_plantillas import router as plantillas
 from .rutas_publicaciones import router as publicaciones
+from .rutas_carrito import router as carrito
 from .sesion import ErrorAPI, respuesta_error, esquema_invalido
 
 app = FastAPI(title="Salva Bolsa API", version="1.0.1")
@@ -34,6 +35,7 @@ app.add_exception_handler(ErrorAPI, respuesta_error)
 app.add_exception_handler(RequestValidationError, esquema_invalido)
 app.include_router(plantillas, prefix="/api/v1")
 app.include_router(publicaciones, prefix="/api/v1")
+app.include_router(carrito, prefix="/api/v1")
 app.include_router(vecinos, prefix="/api/v1")
 app.include_router(rescates, prefix="/api/v1")
 app.include_router(auth, prefix="/api/v1")

@@ -60,14 +60,19 @@ def preparar(conn, comercio, datos):
     if local is None:
         raise ErrorAPI(404, "RECURSO_NO_ENCONTRADO", "No se encontró el comercio.")
     instante = reloj.ahora(conn)
+    politica = politica_vigente(conn, instante)
+    ventana = validar(datos, politica, local["cierre_habitual"], instante)
+    return plantilla, local, politica, instante, ventana
+
+
+def politica_vigente(conn, instante):
     politica = conn.execute("""
         SELECT * FROM salvabolsa.politicas_negocio WHERE vigente_desde <= %s
         ORDER BY vigente_desde DESC, id LIMIT 1
     """, (instante,)).fetchone()
     if politica is None or politica["comision_pct"] != int(politica["comision_pct"]):
         raise ErrorAPI(500, "ERROR_INTERNO", "No fue posible aplicar la política de publicación.")
-    ventana = validar(datos, politica, local["cierre_habitual"], instante)
-    return plantilla, local, politica, instante, ventana
+    return politica
 
 
 def resumen_plantilla(fila, plantilla_id):

@@ -135,7 +135,7 @@ def test_cinco_pedidos_sin_duplicados_y_con_importes_historicos(pedidos):
     assert set(encontrados) == propios
 
 
-def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos):
+def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos, firmar):
     from app.historial import movimientos_de_pagina
 
     (vecino, otro), agregar = pedidos
@@ -159,6 +159,22 @@ def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos):
         devolucion = reembolsos[pedido][0]
         assert (devolucion["monto_clp"], devolucion["comercio_clp"], devolucion["intentos"]) == (599,1396,0)
         assert movimientos_de_pagina(conn,otro,[pedido]) == ({},{},{})
+        operacion = conn.execute("""
+            INSERT INTO operaciones_pasarela(tipo,reembolso_id,idempotencia,proveedor,reintentar_hasta)
+            VALUES ('REEMBOLSO',%s,gen_random_uuid(),'prueba',now()+interval '24 hours') RETURNING id
+        """, (devolucion["id"],)).fetchone()["id"]
+        conn.execute("""
+            INSERT INTO intentos_pasarela(operacion_id,numero,iniciado_at,resultado)
+            VALUES (%s,1,now(),'SIN_RESPUESTA')
+        """, (operacion,))
+        conn.execute("UPDATE reembolsos SET estado='REINTENTANDO' WHERE id=%s", (devolucion["id"],))
+        res = TestClient(app).get("/vecinos/me/pedidos?grupo=HISTORIAL", headers=firmar(vecino, rol="VECINO"))
+        assert res.status_code == 200, res.text
+        compra = res.json()["items"][0]
+        assert compra["liquidacion"]["compensacionComercio"] == 1396
+        reembolso = compra["reembolsos"][0]
+        assert (reembolso["monto"], reembolso["estado"], reembolso["intentos"]) == (599,"REINTENTANDO",1)
+        assert "completadoEn" not in reembolso
 
 
 def test_historial_http_paginado(pedidos, firmar):

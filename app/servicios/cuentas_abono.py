@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
@@ -11,7 +12,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.nucleo.errores import ErrorAPI
-from . import rut
+from app.repositorios import cuentas_abono as repo
+from app.repositorios import retiros_fondos as repo_retiros
+from . import estados, rut
 
 
 def error_interno():
@@ -67,6 +70,18 @@ def descifrar(fila):
         return datos
     except (InvalidTag, KeyError, ValueError, TypeError, UnicodeError):
         raise error_interno() from None
+
+
+def registrar(conn, comercio_id, datos):
+    """Registra la cuenta activa del comercio; el bloqueo del comercio serializa los cambios."""
+    datos = validar(datos)
+    if repo_retiros.comercio(conn, comercio_id, bloquear=True) is None:
+        raise ErrorAPI(404, 'RECURSO_NO_ENCONTRADO', 'No se encontró el comercio.')
+    identificador = uuid4()
+    fila = repo.insertar(conn, identificador, comercio_id, cifrar(identificador, datos),
+                         configuracion()[0], datos['numeroCuenta'][-4:])
+    estados.auditar(conn, 'cuentas_abono', identificador, None, 'ACTIVA', actor_tipo='COMERCIO')
+    return enmascarada(fila)
 
 
 def enmascarada(fila):

@@ -1,9 +1,16 @@
+from uuid import uuid4
+
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.esquemas.finanzas import CuentaAbonoRequest
+from app.main import app
 from app.nucleo.errores import ErrorAPI
 from app.servicios import cuentas_abono
+from test_carrito import filas, pg  # noqa: F401
+from test_contrato_rutas import validar_respuesta
+from test_retiros_fondos import clave_cuenta, fondos, solicitar  # noqa: F401
 
 DATOS = dict(titular='Panadería Los Aromos SpA', rutTitular='76543210-3', banco='Banco del Estado de Chile',
              tipoCuenta='CORRIENTE', numeroCuenta='00012344821')
@@ -37,3 +44,62 @@ def test_digito_verificador_invalido():
 def test_datos_normalizados():
     datos = cuentas_abono.validar(CuentaAbonoRequest.model_validate(DATOS | {'rutTitular': '05126665-k'}))
     assert datos == DATOS | {'rutTitular': '5126665-K'}
+
+
+PATH = '/comercios/me/cuenta-abono'
+BASE = '/api/v1' + PATH
+
+
+@pytest.mark.parametrize('rol,codigo', [(None, 401), ('VECINO', 403)])
+def test_401_403(firmar, rol, codigo):
+    headers = {} if rol is None else firmar(uuid4(), rol=rol)
+    res = TestClient(app).put(BASE, json=DATOS, headers=headers)
+    assert res.status_code == codigo
+
+
+def test_400(firmar):
+    res = TestClient(app).put(BASE, json=DATOS | {'numeroCuenta': 'abc'}, headers=firmar(uuid4(), uuid4()))
+    assert (res.status_code, res.json()['code']) == (400, 'VALIDACION_ESQUEMA')
+
+
+@pytest.fixture
+def cuenta(pg, clave_cuenta, firmar):
+    def nuevo():
+        cid = pg['nuevo_comercio']()[0]
+        with pg['conectar']() as conn:
+            uid = conn.execute('SELECT usuario_id FROM salvabolsa.comercios WHERE id=%s', (cid,)).fetchone()['usuario_id']
+        return dict(cid=cid, uid=uid, headers=firmar(uid, cid))
+    return dict(pg=pg, nuevo=nuevo, **nuevo())
+
+
+def registrar(e, datos=None, comercio=None):
+    return e['pg']['cliente'].put(BASE, json=datos or DATOS, headers=(comercio or e)['headers'])
+
+
+def cuentas(e, cid=None):
+    return filas(e['pg'], 'SELECT * FROM salvabolsa.cuentas_abono WHERE comercio_id=%s ORDER BY creada_at,id',
+                 (cid or e['cid'],))
+
+
+def test_pg_registra_cifrada_y_enmascarada(cuenta):
+    res = registrar(cuenta)
+    validar_respuesta(res, 'put', PATH)
+    assert res.json() == dict(titular=DATOS['titular'], banco=DATOS['banco'], tipoCuenta='CORRIENTE',
+                              numeroEnmascarado='****4821')
+    fila, = cuentas(cuenta)
+    assert fila['desactivada_at'] is None and fila['ultimos_4'] == '4821'
+    assert DATOS['numeroCuenta'].encode() not in bytes(fila['datos_cifrados'])
+    assert cuentas_abono.descifrar(fila) == DATOS
+    assert filas(cuenta['pg'], "SELECT * FROM salvabolsa.auditoria WHERE entidad='cuentas_abono' AND entidad_id=%s",
+                 (str(fila['id']),))
+
+
+def test_pg_habilita_el_retiro_de_fondos(fondos):
+    e = fondos
+    with e['pg']['conectar']() as conn:
+        conn.execute('DELETE FROM salvabolsa.cuentas_abono WHERE comercio_id=%s', (e['cid'],))
+    assert solicitar(e).json()['code'] == 'SIN_CUENTA_ABONO'
+    assert registrar(e).status_code == 200
+    res = solicitar(e)
+    assert res.status_code == 201
+    assert res.json()['cuentaDestino']['numeroEnmascarado'] == '****4821'

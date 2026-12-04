@@ -32,10 +32,10 @@ Queda solo apoyar la revisión de las rutas de los demás.
 | # | Operación | Estado |
 |---|-----------|--------|
 | 5-9 | login, refresh, logout, recuperación y restablecimiento de contraseña | Implementadas en esta rama. Falta su revisión. |
-| 12 | registrarCuentaAbono (`PUT /comercios/me/cuenta-abono`) | **No existe**. Debe cifrar con `app/servicios/cuentas_abono.py` (ver sección 2). |
+| 12 | registrarCuentaAbono (`PUT /comercios/me/cuenta-abono`) | Implementada en `app/controladores/comercios.py`. Cifra con `cuentas_abono.cifrar()`, valida el dígito verificador del RUT (422 `RUT_INVALIDO`) y conserva la cuenta anterior desactivada. Cambiarla responde 409 `CAMBIO_RESTRINGIDO` con un retiro en curso o pedidos CONFIRMADO; registrar la primera siempre se permite. |
 | 29 | obtenerCarrito | Implementada. Falta su revisión. |
 | 34-40 | iniciarPago, webhook de pagos, detalle del pedido, credencial, validar y confirmar retiro, cierre por no retiro | Implementadas en esta rama. Falta su revisión. |
-| 49 | recibirEventoTransferencia (`POST /webhooks/pasarela/transferencias`) | **No existe**. Debe reutilizar `eventos_pago.verificar_firma()` y llamar a `retiros_fondos.confirmar_transferencia()` o `revertir_transferencia()`. |
+| 49 | recibirEventoTransferencia (`POST /webhooks/pasarela/transferencias`) | Implementada en `app/servicios/eventos_transferencia.py`. `TRANSFERENCIA_FALLIDA` sigue el contrato: programa un reintento a los 15 min y solo revierte al saldo cuando vence el plazo de 24 h. |
 
 Procesos de Sebastián en el despliegue:
 - Ejecutar el planificador con `python -m app.jobs.planificador`. Corre cada 10 s. Libera retenciones, expira bolsas, liquida los no retiros y reintenta reembolsos y transferencias. Un bloqueo en la base impide que dos procesos lo ejecuten a la vez.
@@ -66,8 +66,8 @@ Procesos de Sebastián en el despliegue:
 
 | Módulo | Qué hace | Depende de o bloquea a |
 |--------|----------|------------------------|
-| `app/controladores/finanzas.py`, `app/servicios/retiros_fondos.py`, `app/repositorios/retiros_fondos.py` | Rutas 46 a 48 del retiro de fondos | Sin la **#12 registrarCuentaAbono** (Sebastián), ningún comercio puede retirar: responde 422 SIN_CUENTA_ABONO. Sin la **#49 recibirEventoTransferencia** (Sebastián), las transferencias quedan en EN_TRANSFERENCIA; a las 24 h se revierten solas al saldo disponible. |
-| `app/servicios/cuentas_abono.py` | Cifra y descifra la cuenta de abono con AES-GCM (`SALVABOLSA_CUENTA_ABONO_KEY`, `SALVABOLSA_CUENTA_ABONO_KID`) | La **#12** debe guardar `datos_cifrados = cifrar(id, {titular, rutTitular, banco, tipoCuenta, numeroCuenta})` con el mismo `id` de la fila, más `ultimos_4`. La **#10 obtenerPerfilLocal** (Joaquín) puede usar `enmascarada()` para mostrarla. |
+| `app/controladores/finanzas.py`, `app/servicios/retiros_fondos.py`, `app/repositorios/retiros_fondos.py` | Rutas 46 a 48 del retiro de fondos | El comercio registra su cuenta con la **#12** y la pasarela informa el resultado con la **#49**; ambas ya están publicadas. |
+| `app/servicios/cuentas_abono.py` | Cifra y descifra la cuenta de abono con AES-GCM (`SALVABOLSA_CUENTA_ABONO_KEY`, `SALVABOLSA_CUENTA_ABONO_KID`) | La **#12** guarda `datos_cifrados` con el `id` de la fila como dato asociado, más `ultimos_4`. La **#10 obtenerPerfilLocal** (Joaquín) puede usar `enmascarada()` sobre `repositorios.retiros_fondos.cuenta_activa()`. |
 | `app/integraciones/pasarela.py` (`transferir`) | Simulador de la orden de transferencia | Sebastián conecta la pasarela real de certificación junto con la #49. |
 | `app/jobs/planificador.py` | Agrega el reintento de transferencias | El despliegue (T27, Sebastián) debe ejecutarlo como proceso aparte. |
 | `app/servicios/movimientos.py` | Movimientos DISPONIBLE, EN_TRANSFERENCIA y TRANSFERIDO | Es la base de **#44 obtenerSaldo** y **#45 listarMovimientos** (Joaquín). |

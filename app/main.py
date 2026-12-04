@@ -9,6 +9,7 @@ from .controladores.catalogo import router as catalogo
 
 from .controladores.auth import router as auth
 from .controladores.carrito import router as carrito
+from .controladores.comercios import router as comercios
 from .controladores.credenciales import router as credenciales
 from .controladores.descubrir import router as descubrir
 from .controladores.finanzas import router as finanzas
@@ -40,6 +41,8 @@ app.include_router(rescates, prefix="/api/v1")
 app.include_router(auth, prefix="/api/v1")
 
 app.include_router(carrito, prefix="/api/v1")
+
+app.include_router(comercios, prefix="/api/v1")
 
 app.include_router(credenciales, prefix="/api/v1")
 

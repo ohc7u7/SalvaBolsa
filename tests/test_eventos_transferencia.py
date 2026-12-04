@@ -130,3 +130,65 @@ def test_pg_fallida_tras_completada_no_tiene_efecto(evento):
     res = e['mandar'](**FALLIDA)
     assert (res.json()['resultado'], res.json()['estadoRetiro']) == ('PROCESADO', 'TRANSFERIDO')
     assert operacion(e)['estado'] == 'CONFIRMADA' and saldo(e) == 0
+
+
+def movimientos_resueltos(e):
+    return filas(e['pg'], "SELECT * FROM salvabolsa.movimientos_financieros WHERE origen='EN_TRANSFERENCIA'")
+
+
+def test_pg_evento_repetido_se_ignora(evento):
+    e = evento
+    primero = e['mandar'](eventId='evt_repetido')
+    segundo = e['mandar'](eventId='evt_repetido', tipo='TRANSFERENCIA_FALLIDA')
+    assert primero.json()['resultado'] == 'PROCESADO'
+    validar_respuesta(segundo, 'post', PATH)
+    assert (segundo.json()['resultado'], segundo.json()['estadoRetiro']) == ('DUPLICADO_IGNORADO', 'TRANSFERIDO')
+    assert len(movimientos_resueltos(e)) == 1
+    assert len(filas(e['pg'], 'SELECT * FROM salvabolsa.eventos_pasarela')) == 1
+
+
+def test_pg_fallida_repetida_no_reprograma(evento):
+    e = evento
+    assert e['mandar'](eventId='evt_falla', **FALLIDA).status_code == 200
+    proximo = operacion(e)['proximo_intento_at']
+    e['tiempo'][0] = AHORA + timedelta(minutes=5)
+    assert e['mandar'](eventId='evt_falla', **FALLIDA).json()['resultado'] == 'DUPLICADO_IGNORADO'
+    assert operacion(e)['proximo_intento_at'] == proximo
+
+
+@pytest.mark.parametrize('cambio,codigo', [
+    ({'monto': 1}, (422, 'VALIDACION_ESQUEMA')),
+    ({'referencia': None}, (404, 'RECURSO_NO_ENCONTRADO')),
+])
+def test_pg_evento_que_no_coincide(evento, cambio, codigo):
+    e = evento
+    cambio = {k: (str(uuid4()) if v is None else v) for k, v in cambio.items()}
+    res = e['mandar'](**cambio)
+    assert (res.status_code, res.json()['code']) == codigo
+    assert not filas(e['pg'], 'SELECT * FROM salvabolsa.eventos_pasarela')
+    assert transferencia(e)['estado'] == 'EN_TRANSFERENCIA' and not movimientos_resueltos(e)
+
+
+def test_pg_otra_transferencia_externa(evento):
+    e = evento
+    assert e['mandar'](transferenciaId='tr_original', **FALLIDA).status_code == 200
+    with e['pg']['conectar']() as conn:
+        conn.execute("UPDATE salvabolsa.operaciones_pasarela SET referencia_externa='tr_original'")
+    res = e['mandar'](transferenciaId='tr_ajena')
+    assert (res.status_code, res.json()['code']) == (404, 'RECURSO_NO_ENCONTRADO')
+    assert transferencia(e)['estado'] == 'EN_TRANSFERENCIA'
+
+
+def test_firma_vencida(monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_PASARELA_SECRETO', SECRETO)
+    monkeypatch.setattr(psycopg, 'connect', MagicMock(side_effect=AssertionError('No debe conectar')))
+    contenido = cuerpo()
+    res = enviar(TestClient(app), contenido, firma(contenido, int(time.time()) - 301))
+    assert (res.status_code, res.json()['code']) == (401, 'FIRMA_INVALIDA')
+
+
+def test_cuerpo_invalido_firmado(monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_PASARELA_SECRETO', SECRETO)
+    monkeypatch.setattr(psycopg, 'connect', MagicMock(side_effect=AssertionError('No debe conectar')))
+    res = enviar(TestClient(app), cuerpo(moneda='USD'))
+    assert (res.status_code, res.json()['code']) == (400, 'VALIDACION_ESQUEMA')

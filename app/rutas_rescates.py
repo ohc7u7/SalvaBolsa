@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from .historial import movimientos_de_pagina, pagina_de_pedidos
 from .sesion import vecino_actual
+from .servicios.pedidos import obtener_pedido
 from .vista_pedido import presentar_pedido
 
 router = APIRouter(prefix="/vecinos/me")
@@ -48,3 +49,9 @@ def pedidos(usuario: UUID = Depends(vecino_actual), grupo: Literal["TODOS", "ACT
                                           devoluciones.get(id_pedido, [])))
     return {"items": items, "meta": {"page": page, "size": size, "totalItems": total,
                                      "totalPages": (total + size - 1) // size}}
+
+
+@router.get("/pedidos/{pedidoId}", operation_id="obtenerPedidoVecino")
+def detalle_pedido(pedidoId: UUID, usuario: UUID = Depends(vecino_actual)):
+    with psycopg.connect(row_factory=dict_row, options=r"-c default_transaction_isolation=repeatable\ read") as conn:
+        return obtener_pedido(conn, usuario, pedidoId)

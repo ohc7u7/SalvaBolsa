@@ -114,18 +114,18 @@ def buscar_por_codigo(conn, comercio_id, codigo):
         (comercio_id, huella(comercio_id, codigo, clave), reloj.ahora(conn))).fetchone()
 
 
-def auditar(conn, fila, accion):
-    auditoria.registrar(conn, actor_tipo='SISTEMA', accion=accion,
+def auditar(conn, fila, accion, actor_tipo='SISTEMA'):
+    auditoria.registrar(conn, actor_tipo=actor_tipo, accion=accion,
         entidad='credenciales_retiro', entidad_id=fila['id'],
         despues={'pedidoId': str(fila['pedido_id'])})
 
 
-def invalidar(conn, pedido_id, instante):
+def invalidar(conn, pedido_id, instante, *, actor_tipo='SISTEMA'):
     """Requiere el pedido bloqueado; no confirma ni abre una transacción."""
     filas = conn.execute("""UPDATE salvabolsa.credenciales_retiro SET invalidada_at=%s
         WHERE pedido_id=%s AND invalidada_at IS NULL RETURNING *""", (instante, pedido_id)).fetchall()
     for fila in filas:
-        auditar(conn, fila, 'CREDENCIAL_INVALIDADA')
+        auditar(conn, fila, 'CREDENCIAL_INVALIDADA', actor_tipo)
 
 
 def comprobar_estado(pedido):
@@ -135,7 +135,7 @@ def comprobar_estado(pedido):
         raise ErrorAPI(409, 'TRANSICION_NO_PERMITIDA', 'El pedido no tiene pago confirmado.')
 
 
-def emitir(conn, pedido, instante):
+def emitir(conn, pedido, instante, *, actor_tipo='SISTEMA'):
     """Requiere vecino y pedido bloqueados por el llamador (T13)."""
     comprobar_estado(pedido)
     config = configuracion()
@@ -144,7 +144,7 @@ def emitir(conn, pedido, instante):
         (pedido['id'],)).fetchone()
     if anterior and anterior['invalidada_at'] is None and instante < anterior['expira_at']:
         return anterior
-    invalidar(conn, pedido['id'], instante)
+    invalidar(conn, pedido['id'], instante, actor_tipo=actor_tipo)
     # Evitar bloquear credenciales que otra transacción está invalidando.
     vencidas = conn.execute("""WITH vencidas AS (
         SELECT id FROM salvabolsa.credenciales_retiro WHERE comercio_id=%s
@@ -153,7 +153,7 @@ def emitir(conn, pedido, instante):
         FROM vencidas v WHERE c.id=v.id RETURNING c.*""",
         (pedido['comercio_id'], instante, instante)).fetchall()
     for fila in vencidas:
-        auditar(conn, fila, 'CREDENCIAL_INVALIDADA')
+        auditar(conn, fila, 'CREDENCIAL_INVALIDADA', actor_tipo)
     politica = conn.execute('SELECT vigencia_qr_min FROM salvabolsa.politicas_negocio WHERE id=%s',
         (pedido['politica_id'],)).fetchone()
     emitida = instante.replace(microsecond=0)
@@ -176,7 +176,7 @@ def emitir(conn, pedido, instante):
                 raise
     else:
         raise error_interno()
-    auditar(conn, fila, 'CREDENCIAL_ROTADA' if anterior else 'CREDENCIAL_EMITIDA')
+    auditar(conn, fila, 'CREDENCIAL_ROTADA' if anterior else 'CREDENCIAL_EMITIDA', actor_tipo)
     return fila
 
 

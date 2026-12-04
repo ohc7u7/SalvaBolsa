@@ -15,6 +15,7 @@ from .rutas_publicaciones import router as publicaciones
 from .rutas_carrito import router as carrito
 from .rutas_pagos import router as pagos
 from .rutas_credenciales import router as credenciales
+from .rutas_webhooks import router as webhooks
 from .sesion import ErrorAPI, respuesta_error, esquema_invalido
 
 app = FastAPI(title="Salva Bolsa API", version="1.0.1")
@@ -49,6 +50,7 @@ app.include_router(publicaciones, prefix="/api/v1")
 app.include_router(carrito, prefix="/api/v1")
 app.include_router(pagos, prefix="/api/v1")
 app.include_router(credenciales, prefix="/api/v1")
+app.include_router(webhooks, prefix="/api/v1")
 app.include_router(vecinos, prefix="/api/v1")
 app.include_router(rescates, prefix="/api/v1")
 app.include_router(auth, prefix="/api/v1")

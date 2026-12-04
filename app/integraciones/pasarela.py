@@ -27,3 +27,9 @@ def crear_sesion(*, pago_id, idempotencia, numero_pedido, monto, vence_at, url_r
         raise ErrorPasarela('Pasarela no disponible.')
     sesion_id = 'ps_' + sha256(str(idempotencia).encode('ascii')).hexdigest()
     return SesionExterna(sesion_id, url_sesion(sesion_id))
+
+
+def reembolsar(*, pago_id, idempotencia, monto):
+    if getenv('SALVABOLSA_PASARELA') != 'simulador':
+        raise ErrorPasarela('Pasarela no disponible.')
+    return 'rf_' + sha256(str(idempotencia).encode('ascii')).hexdigest()

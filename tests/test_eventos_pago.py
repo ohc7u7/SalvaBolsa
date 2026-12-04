@@ -1,0 +1,339 @@
+import hashlib
+import hmac
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import psycopg
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.servicios import auditoria, credenciales, estados, eventos_pago, reembolsos, reloj
+from test_carrito import AHORA, BASE, agregar, filas, pg
+from test_credenciales import claves
+from test_pagos import pagar
+
+RUTA = '/api/v1/webhooks/pasarela/pagos'
+SECRETO = 'secreto-exclusivo-de-prueba'
+CUERPO = dict(eventId='evt_prueba', tipo='PAGO_APROBADO', ocurridoEn=AHORA.isoformat(),
+              sesionPagoId='ps_prueba', numeroPedido='P-prueba', monto=2990, moneda='CLP')
+
+
+def firma(cuerpo, t=None):
+    t = str(int(time.time()) if t is None else t)
+    digest = hmac.new(SECRETO.encode(), t.encode() + b'.' + cuerpo, hashlib.sha256).hexdigest()
+    return f't={t},v1={digest}'
+
+
+def enviar(cliente, datos):
+    cuerpo = json.dumps(datos).encode()
+    return cliente.post(RUTA, content=cuerpo, headers={'X-Gateway-Signature': firma(cuerpo)})
+
+
+@pytest.fixture
+def cliente(monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_PASARELA_SECRETO', SECRETO)
+    monkeypatch.setattr(psycopg, 'connect', MagicMock(side_effect=AssertionError('No debe conectar')))
+    return TestClient(app)
+
+
+@pytest.mark.parametrize('caso', ['ausente', 'falsa', 'vieja', 'futura', 'alterado', 'v1_doble',
+    't_doble', 'sin_t', 'sin_v1', 'extra', 'cabecera_doble'])
+def test_firma_antes_de_json_sin_guardar(cliente, caso):
+    cuerpo = b'no es json'
+    cabecera = firma(cuerpo)
+    if caso == 'ausente':
+        cabecera = None
+    elif caso == 'falsa':
+        cabecera = f't={int(time.time())},v1=' + '0' * 64
+    elif caso in ('vieja', 'futura'):
+        cabecera = firma(cuerpo, int(time.time()) + (-301 if caso == 'vieja' else 301))
+    elif caso == 'alterado':
+        cuerpo += b'!'
+    elif caso == 'v1_doble':
+        cabecera += ',v1=' + '0' * 64
+    elif caso == 't_doble':
+        cabecera += ',t=1'
+    elif caso == 'sin_t':
+        cabecera = cabecera.split(',')[1]
+    elif caso == 'sin_v1':
+        cabecera = cabecera.split(',')[0]
+    elif caso == 'extra':
+        cabecera += ',otra=1'
+    headers = [] if cabecera is None else [('X-Gateway-Signature', cabecera)]
+    if caso == 'cabecera_doble':
+        headers *= 2
+    res = cliente.post(RUTA, content=cuerpo, headers=headers)
+    assert res.status_code == 401 and res.json()['code'] == 'FIRMA_INVALIDA'
+    assert not cabecera or cabecera not in res.text
+    psycopg.connect.assert_not_called()
+
+
+def test_sin_secreto(cliente, monkeypatch):
+    monkeypatch.delenv('SALVABOLSA_PASARELA_SECRETO')
+    res = enviar(cliente, CUERPO)
+    assert res.status_code == 500 and res.json()['code'] == 'ERROR_INTERNO'
+
+
+def test_json_roto_con_firma_valida(cliente):
+    cuerpo = b'{invalido'
+    res = cliente.post(RUTA, content=cuerpo, headers={'X-Gateway-Signature': firma(cuerpo)})
+    assert res.status_code == 400
+    psycopg.connect.assert_not_called()
+
+
+@pytest.mark.parametrize('datos', [None, {}, [], CUERPO | {'monto': True}, CUERPO | {'monto': 1.5},
+    CUERPO | {'monto': '2990'}, CUERPO | {'monto': -1}, CUERPO | {'tipo': 'OTRO'},
+    CUERPO | {'ocurridoEn': '2026-01-01'}, CUERPO | {'sesionPagoId': 2},
+    CUERPO | {'tipo': 'REEMBOLSO_COMPLETADO'}])
+def test_forma(cliente, datos):
+    res = enviar(cliente, datos)
+    assert res.status_code == 400 and res.json()['code'] == 'VALIDACION_ESQUEMA'
+    psycopg.connect.assert_not_called()
+
+
+def test_contrato():
+    contrato = yaml.safe_load(Path('docs/openapi.yaml').read_text(encoding='utf-8'))
+    for modelo in (eventos_pago.WebhookEventoPago, eventos_pago.WebhookAck):
+        assert set(modelo.model_fields) == set(contrato['components']['schemas'][modelo.__name__]['properties'])
+    assert app.openapi()['paths'][RUTA]['post']['operationId'] == 'recibirEventoPago'
+
+
+def test_404(cliente, monkeypatch):
+    conn = MagicMock()
+    conn.__enter__.return_value = conn
+    conn.execute.return_value.fetchone.return_value = None
+    monkeypatch.setattr(psycopg, 'connect', lambda **kw: conn)
+    assert enviar(cliente, CUERPO).status_code == 404
+    assert all('INSERT' not in call.args[0] for call in conn.execute.call_args_list)
+
+
+def test_exito_sin_login_y_fallo_envio_no_cambia_ack(cliente, monkeypatch):
+    ack = dict(eventId=CUERPO['eventId'], resultado='PROCESADO', efecto='SIN_EFECTO',
+               procesadoEn=AHORA.isoformat())
+    monkeypatch.setattr(eventos_pago, 'procesar', lambda datos: ack)
+    monkeypatch.setattr(reembolsos, 'enviar_pendientes', MagicMock(side_effect=RuntimeError('privado')))
+    res = enviar(cliente, CUERPO)
+    assert res.status_code == 200 and res.json() == ack
+
+
+def test_error_inesperado_no_filtra(cliente, monkeypatch):
+    monkeypatch.setattr(eventos_pago, 'procesar', MagicMock(side_effect=RuntimeError('privado')))
+    res = enviar(cliente, CUERPO)
+    assert res.status_code == 500 and 'privado' not in res.text
+
+
+@pytest.fixture
+def escenario(pg, claves, monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_PASARELA_SECRETO', SECRETO)
+    monkeypatch.setenv('SALVABOLSA_PASARELA', 'simulador')
+    def crear(cantidad=1, stock=5):
+        pub = pg['publicar'](stock)
+        res = agregar(pg, pub, cantidad)
+        assert res.status_code == 201, res.text
+        pedido = res.json()['pedidos'][0]
+        sesion = pagar(pg, pedido['pedidoId'])
+        assert sesion.status_code == 201, sesion.text
+        datos = CUERPO | dict(eventId=str(uuid4()), sesionPagoId=sesion.json()['sesionPagoId'],
+            numeroPedido=pedido['numeroPedido'], monto=sesion.json()['monto'], transaccionId=str(uuid4()))
+        return pedido, datos, pub
+    return crear
+
+
+def comprobar_dinero(pg):
+    for pago in filas(pg, 'SELECT * FROM salvabolsa.pagos'):
+        movs = filas(pg, 'SELECT * FROM salvabolsa.movimientos_financieros WHERE pago_id=%s', (pago['id'],))
+        entrada = sum(m['monto_clp'] for m in movs if m['origen'] == 'EXTERNO')
+        salida = sum(m['monto_clp'] for m in movs if m['destino'] == 'REEMBOLSADO')
+        custodia = sum((m['monto_clp'] if m['destino'] == 'EN_CUSTODIA' else 0) -
+                       (m['monto_clp'] if m['origen'] == 'EN_CUSTODIA' else 0) for m in movs)
+        assert entrada == (pago['monto_clp'] if pago['estado'] == 'APROBADO' else 0)
+        assert entrada == salida + custodia and custodia >= 0
+
+
+def liberar(pg, instante):
+    with pg['conectar']() as conn:
+        conn.execute('SELECT id FROM salvabolsa.vecinos WHERE id=%s FOR UPDATE', (pg['vecino'],))
+        pedido = conn.execute('SELECT * FROM salvabolsa.pedidos ORDER BY id FOR UPDATE').fetchone()
+        if pedido['estado'] == 'EN_CARRITO':
+            estados.liberar_pedido(conn, pedido, instante, True)
+            return True
+    return False
+
+
+def test_pg_confirmado_duplicado_y_auditoria(pg, escenario):
+    pedido, datos, _ = escenario()
+    res = enviar(pg['cliente'], datos)
+    assert res.status_code == 200, res.text
+    assert res.json()['efecto'] == 'PEDIDO_CONFIRMADO'
+    assert enviar(pg['cliente'], datos).json()['resultado'] == 'DUPLICADO_IGNORADO'
+    assert enviar(pg['cliente'], datos | {'eventId': str(uuid4())}).json()['efecto'] == 'SIN_EFECTO'
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.credenciales_retiro')) == 1
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.notificaciones')) == 2
+    evento = filas(pg, 'SELECT * FROM salvabolsa.eventos_pasarela')[0]
+    assert set(evento['payload_minimizado']) == {'tipo', 'monto', 'sesionPagoId', 'numeroPedido'}
+    assert filas(pg, "SELECT estado FROM salvabolsa.reservas") == [{'estado': 'ADJUDICADA'}]
+    assert filas(pg, "SELECT actor_tipo FROM salvabolsa.auditoria WHERE entidad='credenciales_retiro'") == [
+        {'actor_tipo': 'PASARELA'}]
+    comprobar_dinero(pg)
+
+
+def test_pg_diez_hilos(pg, escenario):
+    _, datos, _ = escenario()
+    barrera = Barrier(10)
+    def ejecutar(_):
+        barrera.wait(timeout=10)
+        return enviar(TestClient(app), datos)
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        resultados = list(pool.map(ejecutar, range(10)))
+    assert all(r.status_code == 200 for r in resultados), [r.text for r in resultados]
+    assert sum(r.json()['resultado'] == 'PROCESADO' for r in resultados) == 1
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.movimientos_financieros')) == 1
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.eventos_pasarela')) == 1
+
+
+@pytest.mark.parametrize('segundos', [0, 30])
+@pytest.mark.parametrize('liberado', [False, True])
+@pytest.mark.parametrize('stock', [True, False])
+def test_pg_tardio_y_retencion_exacta(pg, escenario, monkeypatch, segundos, liberado, stock):
+    pedido, datos, _ = escenario(stock=1)
+    instante = datetime.fromisoformat(pedido['retencionExpiraEn']) + timedelta(seconds=segundos)
+    monkeypatch.setattr(reloj, 'ahora', lambda c: instante)
+    if liberado or not stock:
+        liberar(pg, instante)
+    if not stock:
+        filas(pg, "UPDATE salvabolsa.bolsas SET estado='EXPIRADA' RETURNING id")
+    res = enviar(pg['cliente'], datos)
+    assert res.status_code == 200, res.text
+    assert res.json()['efecto'] == ('PAGO_TARDIO_CONSOLIDADO' if stock else 'PAGO_TARDIO_REEMBOLSO_TOTAL')
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.reembolsos')) == (0 if stock else 1)
+    comprobar_dinero(pg)
+
+
+def test_pg_limite_exacto(pg, escenario, monkeypatch):
+    pedido, datos, _ = escenario()
+    instante = datetime.fromisoformat(pedido['ventana']['limiteRetiro'])
+    monkeypatch.setattr(reloj, 'ahora', lambda c: instante)
+    res = enviar(pg['cliente'], datos)
+    assert res.status_code == 200 and res.json()['efecto'] == 'PAGO_TARDIO_REEMBOLSO_TOTAL'
+    assert filas(pg, "SELECT id FROM salvabolsa.reservas WHERE estado='ADJUDICADA'") == []
+
+
+@pytest.mark.parametrize('otra', [True, False])
+def test_pg_falta_una_de_tres_o_reemplazo(pg, escenario, monkeypatch, otra):
+    pedido, datos, _ = escenario(cantidad=3, stock=4 if otra else 3)
+    instante = AHORA + timedelta(minutes=10, seconds=30)
+    liberar(pg, instante)
+    filas(pg, """UPDATE salvabolsa.bolsas SET estado='EXPIRADA'
+        WHERE id=(SELECT bolsa_id FROM salvabolsa.reservas ORDER BY bolsa_id LIMIT 1) RETURNING id""")
+    monkeypatch.setattr(reloj, 'ahora', lambda c: instante)
+    res = enviar(pg['cliente'], datos)
+    assert res.status_code == 200, res.text
+    assert res.json()['efecto'] == ('PAGO_TARDIO_CONSOLIDADO' if otra else 'PAGO_TARDIO_REEMBOLSO_TOTAL')
+    adjudicadas = filas(pg, "SELECT id FROM salvabolsa.reservas WHERE estado='ADJUDICADA'")
+    assert len(adjudicadas) == (3 if otra else 0)
+    assert len(filas(pg, "SELECT id FROM salvabolsa.bolsas WHERE estado='DISPONIBLE'")) == (0 if otra else 2)
+    comprobar_dinero(pg)
+
+
+def test_pg_fin_publicacion_exacto(pg, escenario, monkeypatch):
+    _, datos, _ = escenario()
+    instante = AHORA + timedelta(hours=1)
+    monkeypatch.setattr(reloj, 'ahora', lambda c: instante)
+    res = enviar(pg['cliente'], datos)
+    assert res.status_code == 200 and res.json()['efecto'] == 'PAGO_TARDIO_REEMBOLSO_TOTAL'
+
+
+def test_pg_vaciar_y_pagar(pg, escenario):
+    _, datos, _ = escenario()
+    assert pg['cliente'].delete(BASE, headers=pg['headers']).status_code == 204
+    res = enviar(pg['cliente'], datos)
+    assert res.status_code == 200 and res.json()['efecto'] == 'PAGO_TARDIO_CONSOLIDADO'
+
+
+@pytest.mark.parametrize('cambio,codigo', [({'monto': 123}, 422), ({'moneda': 'USD'}, 422),
+    ({'numeroPedido': 'otro'}, 404), ({'sesionPagoId': 'otra'}, 404)])
+def test_pg_rechazado_y_corregido(pg, escenario, cambio, codigo):
+    _, datos, _ = escenario()
+    assert enviar(pg['cliente'], datos | cambio).status_code == codigo
+    assert filas(pg, 'SELECT id FROM salvabolsa.eventos_pasarela') == []
+    assert enviar(pg['cliente'], datos).json()['efecto'] == 'PEDIDO_CONFIRMADO'
+
+
+@pytest.mark.parametrize('primero', ['PAGO_RECHAZADO', 'SESION_VENCIDA'])
+def test_pg_desorden(pg, escenario, primero):
+    _, datos, _ = escenario()
+    res = enviar(pg['cliente'], datos | {'tipo': primero})
+    assert res.json()['efecto'] == ('PAGO_RECHAZADO_REINTENTO_PERMITIDO' if primero == 'PAGO_RECHAZADO'
+                                   else 'SESION_VENCIDA_REGISTRADA')
+    assert enviar(pg['cliente'], datos | {'eventId': str(uuid4())}).json()['efecto'] == 'PEDIDO_CONFIRMADO'
+    for tipo in ('PAGO_RECHAZADO', 'SESION_VENCIDA'):
+        assert enviar(pg['cliente'], datos | {'tipo': tipo, 'eventId': str(uuid4())}).json()['efecto'] == 'SIN_EFECTO'
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'APROBADO'}]
+    comprobar_dinero(pg)
+
+
+def test_pg_rechazo_vencido(pg, escenario, monkeypatch):
+    _, datos, _ = escenario()
+    monkeypatch.setattr(reloj, 'ahora', lambda c: AHORA + timedelta(minutes=10))
+    assert enviar(pg['cliente'], datos | {'tipo': 'PAGO_RECHAZADO'}).json()['efecto'] == 'SIN_EFECTO'
+
+
+def test_pg_cobro_doble(pg, escenario):
+    pedido, datos, _ = escenario()
+    assert enviar(pg['cliente'], datos | {'tipo': 'PAGO_RECHAZADO'}).status_code == 200
+    nueva = pagar(pg, pedido['pedidoId'])
+    assert nueva.status_code == 201, nueva.text
+    assert enviar(pg['cliente'], datos | {'eventId': str(uuid4())}).json()['efecto'] == 'PEDIDO_CONFIRMADO'
+    segundo = datos | dict(eventId=str(uuid4()), transaccionId=str(uuid4()), sesionPagoId=nueva.json()['sesionPagoId'])
+    assert enviar(pg['cliente'], segundo).json()['efecto'] == 'SIN_EFECTO'
+    assert filas(pg, 'SELECT motivo,monto_clp FROM salvabolsa.reembolsos') == [
+        {'motivo': 'COBRO_DUPLICADO', 'monto_clp': datos['monto']}]
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.pagos WHERE aplicado')) == 1
+    assert len(filas(pg, "SELECT id FROM salvabolsa.pagos WHERE estado='APROBADO'")) == 2
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'CONFIRMADO'}]
+    comprobar_dinero(pg)
+
+
+@pytest.mark.parametrize('fallo', ['credencial', 'auditoria'])
+def test_pg_rollback(pg, escenario, monkeypatch, fallo):
+    _, datos, _ = escenario()
+    antes = filas(pg, 'SELECT count(*) AS n FROM salvabolsa.auditoria')
+    modulo, funcion = (credenciales, 'emitir') if fallo == 'credencial' else (auditoria, 'registrar')
+    with monkeypatch.context() as m:
+        m.setattr(modulo, funcion, MagicMock(side_effect=RuntimeError('dato privado')))
+        res = enviar(pg['cliente'], datos)
+        assert res.status_code == 500 and 'dato privado' not in res.text
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'EN_CARRITO'}]
+    assert filas(pg, 'SELECT id FROM salvabolsa.eventos_pasarela') == []
+    assert filas(pg, 'SELECT id FROM salvabolsa.movimientos_financieros') == []
+    assert filas(pg, 'SELECT count(*) AS n FROM salvabolsa.auditoria') == antes
+    assert enviar(pg['cliente'], datos).json()['efecto'] == 'PEDIDO_CONFIRMADO'
+
+
+def test_pg_aprobar_y_liberar_concurrentes(pg, escenario):
+    _, datos, _ = escenario()
+    barrera = Barrier(2)
+    def aprobar():
+        barrera.wait(timeout=10)
+        return enviar(TestClient(app), datos)
+    def soltar():
+        barrera.wait(timeout=10)
+        return liberar(pg, AHORA)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.submit(aprobar), pool.submit(soltar)
+        res, liberado = a.result(), b.result()
+    assert res.status_code == 200, res.text
+    assert res.json()['efecto'] == ('PAGO_TARDIO_CONSOLIDADO' if liberado else 'PEDIDO_CONFIRMADO')
+    # La reserva original solo puede haber sido adjudicada o vencida, nunca ambas.
+    reservas = filas(pg, 'SELECT estado FROM salvabolsa.reservas')
+    assert sum(r['estado'] == 'ADJUDICADA' for r in reservas) == 1
+    assert sum(r['estado'] == 'VENCIDA' for r in reservas) == int(liberado)
+    comprobar_dinero(pg)

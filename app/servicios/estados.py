@@ -8,17 +8,17 @@ from app.sesion import ErrorAPI
 from . import auditoria
 
 
-def auditar(conn, entidad, identificador, anterior, nuevo, vecino=None):
-    auditoria.registrar(conn, actor_tipo='VECINO' if vecino else 'SISTEMA',
+def auditar(conn, entidad, identificador, anterior, nuevo, vecino=None, actor_tipo=None):
+    auditoria.registrar(conn, actor_tipo=actor_tipo or ('VECINO' if vecino else 'SISTEMA'),
                         actor_usuario_id=vecino, accion='CAMBIAR_ESTADO', entidad=entidad,
                         entidad_id=identificador, antes={'estado': anterior}, despues={'estado': nuevo})
 
 
-def cambiar_pedido(conn, pedido, instante, estado, *, vecino=None):
+def cambiar_pedido(conn, pedido, instante, estado, *, vecino=None, actor_tipo=None):
     """Requiere el pedido bloqueado; también audita cambios que conservan estado."""
     conn.execute('UPDATE salvabolsa.pedidos SET estado=%s, actualizado_at=%s WHERE id=%s',
                  (estado, instante, pedido['id']))
-    auditar(conn, 'pedidos', pedido['id'], pedido['estado'], estado, vecino)
+    auditar(conn, 'pedidos', pedido['id'], pedido['estado'], estado, vecino, actor_tipo)
 
 
 def comprobar_sin_pago(conn, pedido):
@@ -40,19 +40,19 @@ def bloquear_bolsas(conn, pedidos):
         """, ([p['id'] for p in pedidos],)).fetchall()
 
 
-def liberar_detalle(conn, detalle, instante, *, vencido=False, vecino=None):
+def liberar_detalle(conn, detalle, instante, *, vencido=False, vecino=None, actor_tipo=None):
     """Requiere pedido y bolsa bloqueados. No cambia quitado_at."""
     reserva_estado = 'VENCIDA' if vencido else 'LIBERADA'
     bolsa_estado = 'DISPONIBLE' if instante < detalle['fin_at'] else 'EXPIRADA'
     conn.execute('UPDATE salvabolsa.reservas SET estado=%s, cerrada_at=%s WHERE id=%s',
                  (reserva_estado, instante, detalle['reserva_id']))
-    auditar(conn, 'reservas', detalle['reserva_id'], detalle['reserva_estado'], reserva_estado, vecino)
+    auditar(conn, 'reservas', detalle['reserva_id'], detalle['reserva_estado'], reserva_estado, vecino, actor_tipo)
     conn.execute('UPDATE salvabolsa.bolsas SET estado=%s WHERE id=%s', (bolsa_estado, detalle['bolsa_id']))
-    auditar(conn, 'bolsas', detalle['bolsa_id'], detalle['bolsa_estado'], bolsa_estado, vecino)
+    auditar(conn, 'bolsas', detalle['bolsa_id'], detalle['bolsa_estado'], bolsa_estado, vecino, actor_tipo)
     return bolsa_estado
 
 
-def liberar_pedido(conn, pedido, instante, vencido):
+def liberar_pedido(conn, pedido, instante, vencido, *, actor_tipo=None):
     """Libera un EN_CARRITO ya bloqueado; conserva sus detalles históricos.
 
     Devuelve conteos de pedidos, reservas y bolsas disponibles/expiradas.
@@ -74,7 +74,7 @@ def liberar_pedido(conn, pedido, instante, vencido):
     conteos = dict(pedidos=1, reservas=len(detalles), disponibles=0, expiradas=0)
     vecino = None if vencido else pedido['vecino_id']
     for detalle in detalles:
-        estado = liberar_detalle(conn, detalle, instante, vencido=vencido, vecino=vecino)
+        estado = liberar_detalle(conn, detalle, instante, vencido=vencido, vecino=vecino, actor_tipo=actor_tipo)
         conteos['disponibles' if estado == 'DISPONIBLE' else 'expiradas'] += 1
-    cambiar_pedido(conn, pedido, instante, 'ANULADO', vecino=vecino)
+    cambiar_pedido(conn, pedido, instante, 'ANULADO', vecino=vecino, actor_tipo=actor_tipo)
     return conteos

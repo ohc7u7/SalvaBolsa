@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, NAMESPACE_URL, uuid5
 
 from fastapi import Header
 from fastapi.responses import JSONResponse
@@ -11,6 +11,11 @@ from psycopg.types.json import Jsonb
 
 from app.sesion import ErrorAPI
 from .reloj import ahora
+
+
+def clave_por_hecho(hecho):
+    """Identidad estable para operaciones y movimientos de un mismo hecho."""
+    return uuid5(NAMESPACE_URL, f'salvabolsa:{hecho}')
 
 
 def clave_opcional(clave: Annotated[str | None, Header(alias="X-Idempotency-Key")] = None):

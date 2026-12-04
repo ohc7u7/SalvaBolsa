@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import timedelta
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -9,10 +10,11 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from app.integraciones import pasarela
 from app.main import app
 from app.nucleo.errores import ErrorAPI
-from app.servicios import eventos_transferencia
-from test_carrito import filas, pg  # noqa: F401
+from app.servicios import eventos_transferencia, retiros_fondos
+from test_carrito import AHORA, filas, pg  # noqa: F401
 from test_contrato_rutas import validar_respuesta
 from test_retiros_fondos import clave_cuenta, fondos, saldo, solicitar, transferencia  # noqa: F401
 
@@ -94,3 +96,37 @@ def test_pg_completada_confirma_el_retiro(evento):
     evento_guardado, = filas(e['pg'], 'SELECT * FROM salvabolsa.eventos_pasarela')
     assert evento_guardado['estado'] == 'PROCESADO' and evento_guardado['firma_verificada']
     assert filas(e['pg'], 'SELECT * FROM salvabolsa.notificaciones WHERE transferencia_id=%s', (e['retiro']['id'],))
+
+
+FALLIDA = dict(tipo='TRANSFERENCIA_FALLIDA', motivoFallo='CUENTA_DESTINO_INVALIDA')
+
+
+def test_pg_fallida_programa_reintento(evento, monkeypatch):
+    e = evento
+    res = e['mandar'](**FALLIDA)
+    validar_respuesta(res, 'post', PATH)
+    assert (res.json()['resultado'], res.json()['estadoRetiro']) == ('PROCESADO', 'EN_TRANSFERENCIA')
+    op = operacion(e)
+    assert op['estado'] == 'REINTENTANDO' and op['proximo_intento_at'] == AHORA + timedelta(minutes=15)
+    assert transferencia(e)['estado'] == 'EN_TRANSFERENCIA' and saldo(e) == 0
+    # El planificador reenvía la orden cuando vence el plazo del reintento.
+    e['tiempo'][0] = AHORA + timedelta(minutes=15)
+    enviadas = []
+    monkeypatch.setattr(pasarela, 'transferir', lambda **kw: enviadas.append(kw) or 'tr_reintento')
+    assert retiros_fondos.enviar_pendientes() == 1 and len(enviadas) == 1
+
+
+def test_pg_fallida_tras_24_horas_devuelve_el_saldo(evento):
+    e = evento
+    e['tiempo'][0] = AHORA + timedelta(hours=24)
+    res = e['mandar'](**FALLIDA)
+    assert res.json()['estadoRetiro'] == 'FALLIDO_REVERTIDO'
+    assert operacion(e)['estado'] == 'FALLIDA' and saldo(e) == e['retiro']['monto_clp']
+
+
+def test_pg_fallida_tras_completada_no_tiene_efecto(evento):
+    e = evento
+    assert e['mandar']().json()['estadoRetiro'] == 'TRANSFERIDO'
+    res = e['mandar'](**FALLIDA)
+    assert (res.json()['resultado'], res.json()['estadoRetiro']) == ('PROCESADO', 'TRANSFERIDO')
+    assert operacion(e)['estado'] == 'CONFIRMADA' and saldo(e) == 0

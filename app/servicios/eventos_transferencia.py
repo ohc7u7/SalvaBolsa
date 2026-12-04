@@ -35,6 +35,15 @@ def registrar_evento(conn, datos, op, instante):
                     transferenciaId=datos.transferenciaId, motivoFallo=datos.motivoFallo)), instante)).fetchone()
 
 
+def fallida(conn, fila, op, instante):
+    """RF-15 A3: reintentar cada 15 min hasta 24 h; al agotar el plazo, el monto vuelve al saldo."""
+    if instante < op['reintentar_hasta']:
+        retiros_fondos.cambiar_operacion(conn, op, 'REINTENTANDO', retiros_fondos.proximo_intento(op, instante),
+                                         actor='PASARELA')
+    else:
+        retiros_fondos.revertir_transferencia(conn, fila, instante)
+
+
 def procesar(datos):
     with psycopg.connect(row_factory=dict_row) as conn:
         # Solo una constante interna; el timeout aborta el evento para que la pasarela lo reintente.
@@ -53,6 +62,8 @@ def procesar(datos):
                 if not op['referencia_externa']:
                     repo.guardar_referencia(conn, op['id'], datos.transferenciaId)
                 retiros_fondos.confirmar_transferencia(conn, fila, instante)
+            elif fila['estado'] == 'EN_TRANSFERENCIA':
+                fallida(conn, fila, op, instante)
             conn.execute("UPDATE salvabolsa.eventos_pasarela SET estado='PROCESADO',procesado_at=%s WHERE id=%s",
                          (instante, evento['id']))
             auditar(conn, 'eventos_pasarela', evento['id'], 'RECIBIDO', 'PROCESADO')

@@ -18,6 +18,13 @@ def _regla(codigo, mensaje, campo, valor):
                     [{"campo": campo, "motivo": mensaje, "valor": valor}])
 
 
+def validar_password(password):
+    if not (8 <= len(password) <= 72 and re.search(r"[A-Za-z]", password)
+            and re.search(r"[0-9]", password)):
+        raise _regla("PASSWORD_NO_CUMPLE", "La contraseña debe tener entre 8 y 72 caracteres con letras y números",
+                     "password", "********")
+
+
 def registrar_vecino(datos):
     if not datos.aceptaTerminos:
         raise _regla("TERMINOS_NO_ACEPTADOS", "Debes aceptar los términos y la política de privacidad.",
@@ -25,10 +32,7 @@ def registrar_vecino(datos):
     if datos.comuna not in COMUNAS:
         raise _regla("FUERA_DE_ZONA_PILOTO", "Salva Bolsa opera solo en Temuco y Padre Las Casas",
                      "comuna", datos.comuna)
-    if not (8 <= len(datos.password) <= 72 and re.search(r"[A-Za-z]", datos.password)
-            and re.search(r"[0-9]", datos.password)):
-        raise _regla("PASSWORD_NO_CUMPLE", "La contraseña debe tener entre 8 y 72 caracteres con letras y números",
-                     "password", "********")
+    validar_password(datos.password)
     email = datos.email.lower()
     try:
         with psycopg.connect(row_factory=dict_row) as conn:

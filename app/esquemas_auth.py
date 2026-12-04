@@ -63,3 +63,58 @@ class CuentaRegistrada(BaseModel):
 
 class MensajeGenerico(BaseModel):
     mensaje: str
+
+
+class ResponsableComercio(EmailRequest):
+    nombre: str = Field(max_length=80)
+    telefono: str = Field(pattern=r"^\+569[0-9]{8}$")
+    password: str = Field(repr=False)
+
+
+class CredencialHabilitante(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    tipo: Literal["PATENTE_COMERCIAL"]
+    numero: str = Field(repr=False)
+
+
+class HorarioHabitualRegistro(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    inicio: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    fin: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
+class LocalRegistro(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    nombreComercial: str = Field(max_length=80)
+    direccion: str = Field(max_length=160)
+    comuna: str
+    telefonoContacto: str = Field(pattern=r"^\+569[0-9]{8}$")
+    horaCierre: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    horarioHabitualRetiro: HorarioHabitualRegistro
+
+
+class RegistroComercioRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    responsable: ResponsableComercio
+    rutComercial: str = Field(pattern=r"^[0-9]{7,8}-[0-9kK]$")
+    credencialHabilitante: CredencialHabilitante
+    local: LocalRegistro
+    aceptaTerminos: bool
+
+
+class UbicacionRegistrada(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class ComercioRegistrado(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    usuarioId: UUID
+    comercioId: UUID
+    rol: Literal["COMERCIANTE"]
+    estado: Literal["ACTIVA"]
+    nombreComercial: str
+    comuna: Literal["TEMUCO", "PADRE_LAS_CASAS"]
+    ubicacion: UbicacionRegistrada
+    creadoEn: datetime

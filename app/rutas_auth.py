@@ -4,11 +4,21 @@ from .esquemas_auth import LoginRequest, RefreshRequest, TokenResponse
 from .sesion import ErrorAPI, sesion_verificada, sesion_opcional as autorizacion_opcional
 from .servicios import sesiones
 from .servicios import registro, correo_cuenta
+from .servicios import registro_comercio
+from .esquemas_auth import RegistroComercioRequest, ComercioRegistrado
 from .esquemas_auth import (RegistroVecinoRequest, TokenEnlaceRequest, EmailRequest,
                             CuentaRegistrada, MensajeGenerico)
 
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+
+
+@router.post("/registro/comercio", operation_id="registrarComercio", status_code=201,
+             response_model=ComercioRegistrado)
+def registrar_comercio(datos: RegistroComercioRequest, claims=Depends(autorizacion_opcional)):
+    if claims is not None:
+        raise ErrorAPI(403, "SESION_YA_INICIADA", "Ya existe una sesión iniciada.")
+    return registro_comercio.registrar(datos)
 
 
 @router.post("/registro/vecino", operation_id="registrarVecino", status_code=201,

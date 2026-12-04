@@ -39,6 +39,10 @@ $env:SALVABOLSA_PASARELA = 'simulador'
 
 Configurar también secretos distintos para `SALVABOLSA_PASARELA_SECRETO`
 (firma HMAC de eventos) y `SALVABOLSA_SCHEDULER_KEY` (procesos internos).
+Para las cuentas de abono, configurar `SALVABOLSA_CUENTA_ABONO_KEY` con una
+clave independiente de 32 bytes codificada en base64url. `SALVABOLSA_CUENTA_ABONO_KID`
+identifica su versión (por defecto `ca-1`; de 1 a 40 caracteres ASCII imprimibles).
+Conservar la clave y su identificador para poder leer las cuentas ya registradas.
 Para correo usar `SALVABOLSA_SMTP_HOST`, `SALVABOLSA_SMTP_PORT` (587 por defecto),
 `SALVABOLSA_SMTP_FROM`, `SALVABOLSA_SMTP_USER` y `SALVABOLSA_SMTP_PASSWORD`;
 STARTTLS está habilitado salvo `SALVABOLSA_SMTP_TLS=0`. Los enlaces de verificación

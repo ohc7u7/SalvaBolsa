@@ -294,9 +294,11 @@ ACCESOS = [
 
 def test_inventario_accesos_identificadores():
     from test_contrato_rutas import operaciones
+    from test_retiros_fondos import ACCESOS_RETIROS_FONDOS
     from app.main import app
+    # Los retiros usan su escenario de cuenta cifrada y prueban acceso ajeno con 404.
     assert {(m, p) for m, p in operaciones(app.openapi(), '/api/v1') if '{' in p} == {
-        (m, p) for m, p, _, _ in ACCESOS}
+        (m, p) for m, p, _, _ in ACCESOS} | ACCESOS_RETIROS_FONDOS
 
 
 @pytest.mark.parametrize('metodo,path,cuerpo,rol', ACCESOS)

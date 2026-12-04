@@ -33,3 +33,9 @@ def reembolsar(*, pago_id, idempotencia, monto):
     if getenv('SALVABOLSA_PASARELA') != 'simulador':
         raise ErrorPasarela('Pasarela no disponible.')
     return 'rf_' + sha256(str(idempotencia).encode('ascii')).hexdigest()
+
+
+def transferir(*, transferencia_id, idempotencia, monto, cuenta):
+    if getenv('SALVABOLSA_PASARELA') != 'simulador':
+        raise ErrorPasarela('Pasarela no disponible.')
+    return 'tr_' + sha256(str(idempotencia).encode('ascii')).hexdigest()

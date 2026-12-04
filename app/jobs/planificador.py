@@ -7,13 +7,13 @@ import time
 import psycopg
 from psycopg.rows import dict_row
 
-from app.servicios import liquidacion, reembolsos, vencimientos
+from app.servicios import liquidacion, reembolsos, retiros_fondos, vencimientos
 
 logger = logging.getLogger(__name__)
 INTERVALO = 10
 BLOQUEO = 1396852051
 TAREAS = [vencimientos.liberar_retenciones, vencimientos.expirar_bolsas,
-          liquidacion.liquidar_no_retiro, reembolsos.enviar_pendientes]
+          liquidacion.liquidar_no_retiro, reembolsos.enviar_pendientes, retiros_fondos.enviar_pendientes]
 
 
 class Parada(Exception):

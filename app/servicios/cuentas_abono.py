@@ -1,0 +1,64 @@
+"""Cifrado compartido por el registro de cuentas y el retiro de fondos."""
+import base64
+import json
+import os
+import re
+import secrets
+
+from cryptography.exceptions import InvalidTag, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from app.sesion import ErrorAPI
+
+
+def error_interno():
+    return ErrorAPI(500, 'ERROR_INTERNO', 'No se pudo completar la solicitud.')
+
+
+def configuracion():
+    try:
+        kid = os.getenv('SALVABOLSA_CUENTA_ABONO_KID', 'ca-1')
+        if not kid or len(kid) > 40 or not kid.isascii() or not kid.isprintable():
+            raise ValueError()
+        codificada = os.environ['SALVABOLSA_CUENTA_ABONO_KEY']
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}=?', codificada):
+            raise ValueError()
+        maestra = base64.b64decode(codificada.rstrip('=') + '=', altchars=b'-_', validate=True)
+        if len(maestra) != 32:
+            raise ValueError()
+        clave = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                     info=b'salvabolsa/cuenta-abono/aes/v1').derive(maestra)
+        return kid, clave
+    except (KeyError, ValueError, TypeError, UnsupportedAlgorithm):
+        raise error_interno() from None
+
+
+def cifrar(identificador, datos):
+    _, clave = configuracion()
+    nonce = secrets.token_bytes(12)
+    contenido = json.dumps(datos, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
+    return nonce + AESGCM(clave).encrypt(nonce, contenido, str(identificador).encode('utf-8'))
+
+
+def descifrar(fila):
+    kid, clave = configuracion()
+    try:
+        if fila['clave_version'] != kid:
+            raise ValueError()
+        contenido = bytes(fila['datos_cifrados'])
+        datos = json.loads(AESGCM(clave).decrypt(contenido[:12], contenido[12:],
+                           str(fila['id']).encode('utf-8')).decode('utf-8'))
+        if not isinstance(datos, dict) or any(not isinstance(datos.get(campo), str)
+                for campo in ('titular', 'rutTitular', 'banco', 'tipoCuenta', 'numeroCuenta')):
+            raise ValueError()
+        return datos
+    except (InvalidTag, KeyError, ValueError, TypeError, UnicodeError):
+        raise error_interno() from None
+
+
+def enmascarada(fila):
+    datos = descifrar(fila)
+    return dict(titular=datos['titular'], banco=datos['banco'], tipoCuenta=datos['tipoCuenta'],
+                numeroEnmascarado='****' + fila['ultimos_4'])

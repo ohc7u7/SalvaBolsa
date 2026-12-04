@@ -10,7 +10,7 @@ from app.nucleo.errores import ErrorAPI
 from app.servicios import cuentas_abono
 from test_carrito import filas, pg  # noqa: F401
 from test_contrato_rutas import validar_respuesta
-from test_retiros_fondos import clave_cuenta, fondos, solicitar  # noqa: F401
+from test_retiros_fondos import clave_cuenta, fondos, simultaneas, solicitar  # noqa: F401
 
 DATOS = dict(titular='Panadería Los Aromos SpA', rutTitular='76543210-3', banco='Banco del Estado de Chile',
              tipoCuenta='CORRIENTE', numeroCuenta='00012344821')
@@ -164,3 +164,21 @@ def test_pg_primera_cuenta_con_pedidos_pendientes(fondos):
     with e['pg']['conectar']() as conn:
         conn.execute('DELETE FROM salvabolsa.cuentas_abono WHERE comercio_id=%s', (e['cid'],))
     assert registrar(e).status_code == 200
+
+
+def test_pg_cada_comercio_registra_solo_la_suya(cuenta):
+    otro = cuenta['nuevo']()
+    assert registrar(cuenta).status_code == 200
+    assert registrar(cuenta, NUEVOS, comercio=otro).status_code == 200
+    assert [cuentas_abono.descifrar(f) for f in cuentas(cuenta)] == [DATOS]
+    assert [cuentas_abono.descifrar(f) for f in cuentas(cuenta, otro['cid'])] == [NUEVOS]
+
+
+@pytest.mark.parametrize('previa', [False, True])
+def test_pg_registros_simultaneos(cuenta, previa):
+    if previa:
+        assert registrar(cuenta).status_code == 200
+    resultados = simultaneas(lambda: registrar(cuenta, DATOS), lambda: registrar(cuenta, NUEVOS))
+    assert [r.status_code for r in resultados] == [200, 200]
+    activas = [f for f in cuentas(cuenta) if f['desactivada_at'] is None]
+    assert len(activas) == 1 and len(cuentas(cuenta)) == 2 + previa

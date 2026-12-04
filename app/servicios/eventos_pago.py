@@ -11,7 +11,7 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, AwareDatetime, StrictInt, ValidationError, Field
+from pydantic import BaseModel, ConfigDict, AwareDatetime, StrictInt, ValidationError, Field, field_validator
 
 from app.integraciones import pasarela
 from app.sesion import ErrorAPI
@@ -35,6 +35,14 @@ class WebhookEventoPago(BaseModel):
     transaccionId: str | None = Field(default=None, max_length=150)
     reembolsoId: str | None = Field(default=None, max_length=150)
     motivoRechazo: str | None = None
+
+    @field_validator('eventId', 'tipo', 'sesionPagoId', 'numeroPedido', 'moneda',
+                     'transaccionId', 'reembolsoId', 'motivoRechazo')
+    @classmethod
+    def texto_sin_nulo(cls, valor):
+        if valor is not None and '\x00' in valor:
+            raise ValueError('Texto no válido.')
+        return valor
 
 
 class WebhookAck(BaseModel):

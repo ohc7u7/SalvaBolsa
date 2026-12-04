@@ -99,6 +99,27 @@ def test_forma(cliente, datos):
     psycopg.connect.assert_not_called()
 
 
+@pytest.mark.parametrize('campo', ['eventId', 'sesionPagoId', 'numeroPedido',
+    'transaccionId', 'reembolsoId', 'motivoRechazo', 'moneda', 'tipo'])
+def test_caracter_nulo_con_firma_valida_sin_conectar(cliente, campo):
+    datos = CUERPO | {campo: CUERPO.get(campo, 'referencia') + '\x00'}
+    res = enviar(cliente, datos)
+    assert res.status_code == 400 and res.json()['code'] == 'VALIDACION_ESQUEMA'
+    psycopg.connect.assert_not_called()
+
+
+@pytest.mark.parametrize('campo', ['eventId', 'sesionPagoId', 'numeroPedido',
+    'transaccionId', 'reembolsoId', 'motivoRechazo'])
+def test_pg_caracter_nulo_con_firma_valida_sin_cambios(pg, escenario, campo):
+    _, datos, _ = escenario()
+    tablas = ('eventos_pasarela', 'pagos', 'reembolsos', 'auditoria', 'pedidos')
+    antes = {t: filas(pg, f'SELECT * FROM salvabolsa.{t} ORDER BY id') for t in tablas}
+    res = enviar(pg['cliente'], datos | {campo: datos.get(campo, 'referencia') + '\x00'})
+    assert res.status_code == 400 and res.json()['code'] == 'VALIDACION_ESQUEMA'
+    for tabla in tablas:
+        assert filas(pg, f'SELECT * FROM salvabolsa.{tabla} ORDER BY id') == antes[tabla]
+
+
 def test_contrato():
     contrato = yaml.safe_load(Path('docs/openapi.yaml').read_text(encoding='utf-8'))
     for modelo in (eventos_pago.WebhookEventoPago, eventos_pago.WebhookAck):

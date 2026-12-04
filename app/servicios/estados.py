@@ -8,6 +8,23 @@ from app.sesion import ErrorAPI
 from . import auditoria
 
 
+def retirar_pedido(conn, pedido, instante):
+    """Requiere vecino y pedido bloqueados; bloquea las bolsas por id."""
+    detalles = conn.execute("""SELECT r.id AS reserva_id, r.estado AS reserva_estado,
+        b.id AS bolsa_id, b.estado AS bolsa_estado
+        FROM salvabolsa.detalles_pedido d JOIN salvabolsa.reservas r ON r.detalle_id=d.id
+        JOIN salvabolsa.bolsas b ON b.id=r.bolsa_id
+        WHERE d.pedido_id=%s AND d.quitado_at IS NULL AND r.estado='ADJUDICADA'
+        ORDER BY b.id FOR UPDATE OF b""", (pedido['id'],)).fetchall()
+    for d in detalles:
+        conn.execute("UPDATE salvabolsa.reservas SET estado='RETIRADA', cerrada_at=%s WHERE id=%s",
+                     (instante, d['reserva_id']))
+        auditar(conn, 'reservas', d['reserva_id'], d['reserva_estado'], 'RETIRADA', actor_tipo='COMERCIO')
+        conn.execute("UPDATE salvabolsa.bolsas SET estado='RETIRADA' WHERE id=%s", (d['bolsa_id'],))
+        auditar(conn, 'bolsas', d['bolsa_id'], d['bolsa_estado'], 'RETIRADA', actor_tipo='COMERCIO')
+    cambiar_pedido(conn, pedido, instante, 'RETIRADO', actor_tipo='COMERCIO')
+
+
 def auditar(conn, entidad, identificador, anterior, nuevo, vecino=None, actor_tipo=None):
     auditoria.registrar(conn, actor_tipo=actor_tipo or ('VECINO' if vecino else 'SISTEMA'),
                         actor_usuario_id=vecino, accion='CAMBIAR_ESTADO', entidad=entidad,

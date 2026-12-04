@@ -2,6 +2,26 @@
 from . import auditoria, idempotencia, reloj
 
 
+def liquidar_retiro(conn, pedido, instante):
+    """Liquidar una sola vez bajo el bloqueo del pedido, sin confirmar la transacción."""
+    pago = conn.execute('SELECT id FROM salvabolsa.pagos WHERE pedido_id=%s AND aplicado',
+                        (pedido['id'],)).fetchone()
+    if pago is None:
+        from app.sesion import ErrorAPI
+        raise ErrorAPI(409, 'TRANSICION_NO_PERMITIDA', 'El pedido no tiene un pago aplicado.')
+    total = pedido['total_clp']
+    liquidacion = conn.execute("""INSERT INTO salvabolsa.liquidaciones
+        (pedido_id,pago_id,tipo,total_clp,comercio_clp,vecino_clp,reembolso_pct,creada_at)
+        VALUES (%s,%s,'RETIRO',%s,%s,0,0,%s) RETURNING id""",
+        (pedido['id'], pago['id'], total, total, instante)).fetchone()
+    auditoria.registrar(conn, actor_tipo='COMERCIO', accion='LIQUIDAR_RETIRO',
+        entidad='liquidaciones', entidad_id=liquidacion['id'], monto_clp=total,
+        despues={'tipo': 'RETIRO', 'comercioClp': total, 'vecinoClp': 0})
+    registrar(conn, hecho=f"retiro:{pedido['id']}", comercio_id=pedido['comercio_id'],
+        monto=total, origen='EN_CUSTODIA', destino='DISPONIBLE', pago_id=pago['id'],
+        liquidacion_id=liquidacion['id'], actor_tipo='COMERCIO')
+
+
 def registrar(conn, *, hecho, comercio_id, monto, origen, destino, pago_id=None,
               liquidacion_id=None, reembolso_id=None, transferencia_id=None, actor_tipo='PASARELA'):
     if type(monto) is not int or monto <= 0:

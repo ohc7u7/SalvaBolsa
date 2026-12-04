@@ -84,7 +84,7 @@ def firmar_qr(fila, config=None):
     return jwt.encode(claims, privada, algorithm='ES256', headers={'kid': kid})
 
 
-def verificar_qr(token):
+def verificar_qr(token, *, comprobar_vencimiento=True):
     _, publica, kid, _, _ = configuracion()
     try:
         cabecera = jwt.get_unverified_header(token)
@@ -100,7 +100,7 @@ def verificar_qr(token):
     except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError, OverflowError):
         raise ErrorAPI(404, 'CREDENCIAL_NO_ENCONTRADA', 'Credencial inválida.') from None
     # Comprobar vencimiento después de validar firma y estructura.
-    if datetime.now(reloj.SANTIAGO).timestamp() >= claims['exp']:
+    if comprobar_vencimiento and datetime.now(reloj.SANTIAGO).timestamp() >= claims['exp']:
         raise ErrorAPI(409, 'CREDENCIAL_VENCIDA', 'La credencial ha vencido.')
     return claims
 

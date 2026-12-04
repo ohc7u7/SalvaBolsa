@@ -15,6 +15,7 @@ from .rutas_publicaciones import router as publicaciones
 from .rutas_carrito import router as carrito
 from .rutas_pagos import router as pagos
 from .rutas_credenciales import router as credenciales
+from .rutas_retiros import router as retiros
 from .rutas_webhooks import router as webhooks
 from .sesion import ErrorAPI, respuesta_error, esquema_invalido
 
@@ -40,7 +41,8 @@ app.add_exception_handler(ErrorAPI, respuesta_error)
 @app.exception_handler(RequestValidationError)
 def error_esquema(request: Request, exc: RequestValidationError):
     # Una URI de retorno puede contener credenciales; no reflejarla en errores.
-    errores = [dict(e, input=None) if 'urlRetorno' in e.get('loc', ()) else e
+    errores = [dict(e, input=None) if ('urlRetorno' in e.get('loc', ())
+               or request.url.path.startswith('/api/v1/comercios/me/validaciones-retiro')) else e
                for e in exc.errors()]
     return esquema_invalido(request, RequestValidationError(errores))
 
@@ -50,6 +52,7 @@ app.include_router(publicaciones, prefix="/api/v1")
 app.include_router(carrito, prefix="/api/v1")
 app.include_router(pagos, prefix="/api/v1")
 app.include_router(credenciales, prefix="/api/v1")
+app.include_router(retiros, prefix="/api/v1")
 app.include_router(webhooks, prefix="/api/v1")
 app.include_router(vecinos, prefix="/api/v1")
 app.include_router(rescates, prefix="/api/v1")

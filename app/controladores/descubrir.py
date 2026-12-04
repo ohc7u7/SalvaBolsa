@@ -4,9 +4,9 @@ import psycopg
 from fastapi import APIRouter, Depends, Query
 from psycopg.rows import dict_row
 
-from .esquemas.plantillas import Categoria
-from .nucleo.sesion import sesion_opcional
-from .servicios import descubrir
+from ..esquemas.plantillas import Categoria
+from ..nucleo.sesion import sesion_opcional
+from ..servicios import descubrir
 
 router = APIRouter(tags=["Bolsas"])
 

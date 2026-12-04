@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 
 from app.servicios.detalle_publicacion import condiciones_de_compra
-from app.esquemas_publicacion import PublicacionBorrador, PublicacionComercio
+from app.esquemas.publicaciones import PublicacionBorrador, PublicacionComercio
 from app.esquemas.categorias import CODIGO_POR_CATEGORIA
 from app.nucleo.errores import ErrorAPI
 from app.servicios.compras_pagos import ESTADO_API

@@ -27,7 +27,7 @@ Cada prueba revierte sus datos; los errores esperados se aíslan con transaccion
 
 En la columna API, «iguales» significa que el contrato usa los mismos valores;
 «sin equivalente» indica que no se define una representación pública.
-Las equivalencias se apoyan en `docs/openapi.yaml`, `app/historial.py` y los
+Las equivalencias se apoyan en `docs/openapi.yaml`, `app/repositorios/pedidos.py` y los
 adaptadores actuales. Una equivalencia del contrato no implica que la ruta esté implementada.
 
 | Tabla / campo | Valores BD | Equivalente API |

@@ -4,10 +4,10 @@ import psycopg
 from fastapi import APIRouter, Depends
 from psycopg.rows import dict_row
 
-from .esquemas_retiro import EntregaConfirmada, SolicitudValidacionRetiro, VerificacionRetiro
-from .servicios import idempotencia, retiros
-from .nucleo.errores import ErrorAPI
-from .nucleo.sesion import comercio_actual
+from ..esquemas.retiro import EntregaConfirmada, SolicitudValidacionRetiro, VerificacionRetiro
+from ..servicios import idempotencia, retiros
+from ..nucleo.errores import ErrorAPI
+from ..nucleo.sesion import comercio_actual
 
 router = APIRouter(prefix='/comercios/me/validaciones-retiro', tags=['Retiros'])
 

@@ -3,8 +3,8 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, StrictBool, StrictInt
 
-from .esquemas_publicacion import Esquema, VentanaRetiro
-from .esquemas.plantillas import Categoria
+from .publicaciones import Esquema, VentanaRetiro
+from .plantillas import Categoria
 
 Monto = Annotated[int, Field(strict=True, ge=0, le=9223372036854775807)]
 EstadoPedido = Literal['RESERVADA', 'CONFIRMADA', 'RETIRADA', 'EXPIRADA_NO_SHOW', 'ANULADA', 'CANCELADA_REEMBOLSADA']

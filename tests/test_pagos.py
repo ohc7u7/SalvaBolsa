@@ -11,7 +11,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from app.esquemas_pago import AceptacionesPreCompra, IniciarPagoRequest, SesionPago
+from app.esquemas.pago import AceptacionesPreCompra, IniciarPagoRequest, SesionPago
 from app.integraciones import pasarela
 from app.main import app
 from app.servicios import auditoria, pagos, reloj

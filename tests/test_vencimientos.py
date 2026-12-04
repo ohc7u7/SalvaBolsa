@@ -11,7 +11,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app import rutas_internas
+from app.controladores import internas as rutas_internas
 from app.servicios import estados, eventos_pago, reloj, vencimientos
 from test_carrito import AHORA, agregar, filas, pg
 from test_credenciales import claves

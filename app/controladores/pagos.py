@@ -2,9 +2,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
-from .esquemas_pago import IniciarPagoRequest, SesionPago
-from .servicios import idempotencia, pagos
-from .nucleo.sesion import vecino_actual
+from ..esquemas.pago import IniciarPagoRequest, SesionPago
+from ..servicios import idempotencia, pagos
+from ..nucleo.sesion import vecino_actual
 
 router = APIRouter(prefix='/vecinos/me/pedidos', tags=['Reservas y Pagos'])
 

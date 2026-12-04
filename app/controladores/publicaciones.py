@@ -4,15 +4,15 @@ import psycopg
 from fastapi import APIRouter, Depends
 from psycopg.rows import dict_row
 
-from .nucleo.sesion import comercio_actual
+from ..nucleo.sesion import comercio_actual
 from typing import Annotated
 from fastapi import Query
-from .esquemas_publicacion import (
+from ..esquemas.publicaciones import (
     ConsultaPublicaciones, DespublicarRequest, DespublicarResponse,
     PaginaPublicacionesComercio, PrevisualizacionPublicacion, PublicacionBorrador,
     PublicacionComercio, PublicarBolsasRequest,
 )
-from .servicios import idempotencia, publicaciones
+from ..servicios import idempotencia, publicaciones
 
 router = APIRouter(tags=["Bolsas"])
 @router.post("/comercios/me/publicaciones/previsualizacion", response_model=PrevisualizacionPublicacion,

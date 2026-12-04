@@ -11,11 +11,11 @@ Un rollback revierte solicitud y auditoría. Enviar únicamente al salir con éx
 del contexto de conexión. No se requiere una clave de idempotencia: cada solicitud
 invalida el enlace anterior, según el contrato.
 
-En `rutas_vecinos.py`, Orlando puede reemplazar el cuerpo de
+En `app/servicios/usuarios_comercios.py`, Orlando puede reemplazar el cuerpo de
 `verificar_cambio_correo` (incluido su final provisional) por:
 
 ```python
-from .servicios.correo_cuenta import enviar_seguro, solicitar_cambio_correo
+from .correo_cuenta import enviar_seguro, solicitar_cambio_correo
 
 def verificar_cambio_correo(conn, usuario, correo):
     return solicitar_cambio_correo(conn, usuario, correo)

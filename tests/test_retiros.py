@@ -10,7 +10,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from app.esquemas_retiro import (EntregaConfirmada, PedidoVerificado, ValidacionPorCodigo,
+from app.esquemas.retiro import (EntregaConfirmada, PedidoVerificado, ValidacionPorCodigo,
                                 ValidacionPorQR, VerificacionRetiro)
 from app.main import app
 from app.servicios import auditoria, credenciales, idempotencia, movimientos, reloj, retiros

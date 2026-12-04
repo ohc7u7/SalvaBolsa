@@ -4,9 +4,9 @@ import psycopg
 from fastapi import APIRouter, Depends, Response
 from psycopg.rows import dict_row
 
-from .esquemas_carrito import AgregarItemCarritoRequest, Carrito
-from .servicios import carrito, idempotencia
-from .nucleo.sesion import vecino_actual
+from ..esquemas.carrito import AgregarItemCarritoRequest, Carrito
+from ..servicios import carrito, idempotencia
+from ..nucleo.sesion import vecino_actual
 
 router = APIRouter(prefix='/vecinos/me/carrito', tags=['Reservas y Pagos'])
 

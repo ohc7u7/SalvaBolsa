@@ -14,10 +14,10 @@ import psycopg
 from psycopg.rows import dict_row
 import pytest
 
-from app.esquemas_auth import EmailRequest
+from app.esquemas.auth import EmailRequest
 from app.integraciones import correo
 from app.main import app
-from app.rutas_auth import solicitar_recuperacion_password, reenviar_verificacion_email
+from app.controladores.auth import solicitar_recuperacion_password, reenviar_verificacion_email
 from app.servicios import auditoria, correo_cuenta, reloj, sesiones
 from app.servicios.claves import hash_clave, verificar_clave
 

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, StrictBool, StrictStr, field_validator
 
-from .esquemas_publicacion import Esquema, Monto
+from .publicaciones import Esquema, Monto
 
 
 class AceptacionesPreCompra(Esquema):

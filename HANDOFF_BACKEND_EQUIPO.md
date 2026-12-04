@@ -66,7 +66,7 @@ Procesos de Sebastián en el despliegue:
 
 | Módulo | Qué hace | Depende de o bloquea a |
 |--------|----------|------------------------|
-| `app/rutas_finanzas.py`, `app/servicios/retiros_fondos.py`, `app/repositorios/retiros_fondos.py` | Rutas 46 a 48 del retiro de fondos | Sin la **#12 registrarCuentaAbono** (Sebastián), ningún comercio puede retirar: responde 422 SIN_CUENTA_ABONO. Sin la **#49 recibirEventoTransferencia** (Sebastián), las transferencias quedan en EN_TRANSFERENCIA; a las 24 h se revierten solas al saldo disponible. |
+| `app/controladores/finanzas.py`, `app/servicios/retiros_fondos.py`, `app/repositorios/retiros_fondos.py` | Rutas 46 a 48 del retiro de fondos | Sin la **#12 registrarCuentaAbono** (Sebastián), ningún comercio puede retirar: responde 422 SIN_CUENTA_ABONO. Sin la **#49 recibirEventoTransferencia** (Sebastián), las transferencias quedan en EN_TRANSFERENCIA; a las 24 h se revierten solas al saldo disponible. |
 | `app/servicios/cuentas_abono.py` | Cifra y descifra la cuenta de abono con AES-GCM (`SALVABOLSA_CUENTA_ABONO_KEY`, `SALVABOLSA_CUENTA_ABONO_KID`) | La **#12** debe guardar `datos_cifrados = cifrar(id, {titular, rutTitular, banco, tipoCuenta, numeroCuenta})` con el mismo `id` de la fila, más `ultimos_4`. La **#10 obtenerPerfilLocal** (Joaquín) puede usar `enmascarada()` para mostrarla. |
 | `app/integraciones/pasarela.py` (`transferir`) | Simulador de la orden de transferencia | Sebastián conecta la pasarela real de certificación junto con la #49. |
 | `app/jobs/planificador.py` | Agrega el reintento de transferencias | El despliegue (T27, Sebastián) debe ejecutarlo como proceso aparte. |

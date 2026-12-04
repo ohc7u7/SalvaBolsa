@@ -6,7 +6,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 
-from app.esquemas_finanzas import RetiroFondos
+from app.esquemas.finanzas import RetiroFondos
 from app.integraciones import pasarela
 from app.repositorios import retiros_fondos as repo
 from app.nucleo.errores import ErrorAPI

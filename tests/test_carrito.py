@@ -12,7 +12,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from app.main import app
-from app.esquemas_carrito import AgregarItemCarritoRequest, Carrito, Pedido
+from app.esquemas.carrito import AgregarItemCarritoRequest, Carrito, Pedido
 from app.servicios import carrito, estados, reloj
 from app.nucleo.errores import ErrorAPI
 

@@ -1,7 +1,7 @@
 from collections import defaultdict
 from datetime import timedelta
 
-from app.esquemas_carrito import Carrito
+from app.esquemas.carrito import Carrito
 from app.esquemas.categorias import CODIGO_POR_CATEGORIA
 from app.nucleo.errores import ErrorAPI
 from app.servicios.compras_pagos import ESTADO_API, INSIGNIAS

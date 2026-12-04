@@ -46,7 +46,7 @@ adaptadores actuales. Una equivalencia del contrato no implica que la ruta esté
 | envios_notificacion.estado | PENDIENTE, ENVIADO, FALLIDO | Sin equivalente |
 | bolsas.estado | DISPONIBLE, RESERVADA, RETIRADA, EXPIRADA, DESPUBLICADA | Iguales |
 | pedidos.estado | EN_CARRITO, CONFIRMADO, RETIRADO, NO_RETIRADO, ANULADO, CANCELADO_REEMBOLSO | RESERVADA, CONFIRMADA, RETIRADA, EXPIRADA_NO_SHOW, ANULADA, CANCELADA_REEMBOLSADA, respectivamente |
-| reservas.estado | RETENIDA, ADJUDICADA, RETIRADA, NO_RETIRADA, LIBERADA, VENCIDA | En items del historial: RETENIDA/ADJUDICADA → RESERVADA; RETIRADA → RETIRADA; NO_RETIRADA → EXPIRADA; LIBERADA/VENCIDA sin equivalente actual |
+| reservas.estado | RETENIDA, ADJUDICADA, RETIRADA, NO_RETIRADA, LIBERADA, VENCIDA | En items del historial: RETENIDA/ADJUDICADA → RESERVADA; RETIRADA → RETIRADA; NO_RETIRADA → EXPIRADA; en pedidos anulados o cancelados con reembolso, LIBERADA/VENCIDA → DISPONIBLE si se liberó antes del fin de la ventana, EXPIRADA desde ese instante |
 | pagos.estado | CREADO, PENDIENTE, APROBADO, RECHAZADO, VENCIDO | CREADO → PENDIENTE; restantes iguales |
 | validaciones_retiro.metodo | QR, CODIGO_RESPALDO | Iguales |
 | validaciones_retiro.resultado | VALIDA, RECHAZADA, CONFIRMADA | Sin equivalente enumerado |

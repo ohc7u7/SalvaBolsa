@@ -134,6 +134,19 @@ def test_errores_sin_cargar_movimientos(lectura, firmar, caso, estado, codigo):
     assert len(lectura["consultas"]) == (1 if caso in {"ajeno", "inexistente"} else 0)
 
 
+@pytest.mark.parametrize("estado", ["ANULADO", "CANCELADO_REEMBOLSO"])
+@pytest.mark.parametrize("segundos,esperado", [(-1, "DISPONIBLE"), (0, "EXPIRADA"), (1, "EXPIRADA")])
+def test_reserva_vencida_en_lista_y_detalle(lectura, firmar, estado, segundos, esperado):
+    lectura["fila"]["estado"] = estado
+    detalle = lectura["detalles"][0]
+    detalle.update(reserva_estado="VENCIDA", cerrada_at=detalle["fin_at"] + timedelta(seconds=segundos))
+    if estado == "CANCELADO_REEMBOLSO":
+        lectura["devoluciones"] = [lectura["reembolso"]]
+    respuesta = comparar(lectura, firmar)
+    assert respuesta.status_code == 200
+    assert respuesta.json()["items"][0]["estadoBolsa"] == esperado
+
+
 CASOS_PENDIENTES = ["sin_bolsas_activas", "reserva_liberada", "ventanas_distintas",
                     "cobro_duplicado", "devolucion_sin_intentos"]
 

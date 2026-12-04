@@ -1,9 +1,10 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StrictBool, StrictInt
+from pydantic import AfterValidator, AwareDatetime, Field, StrictBool, StrictInt
 
 from .publicaciones import Esquema
+from .texto import sin_caracter_nulo
 
 EstadoRetiroFondos = Literal['EN_TRANSFERENCIA', 'TRANSFERIDO', 'FALLIDO_REVERTIDO']
 
@@ -12,10 +13,23 @@ class SolicitudRetiroFondosRequest(Esquema):
     confirmado: StrictBool
 
 
+TipoCuentaBancaria = Literal['CORRIENTE', 'VISTA', 'AHORRO', 'CUENTA_RUT']
+TextoCuenta = Annotated[str, Field(strict=True, min_length=1, max_length=100, pattern=r'\S'),
+                        AfterValidator(sin_caracter_nulo)]
+
+
+class CuentaAbonoRequest(Esquema):
+    titular: TextoCuenta
+    rutTitular: Annotated[str, Field(strict=True, pattern=r'^\d{7,8}-[\dkK]$')]
+    banco: TextoCuenta
+    tipoCuenta: TipoCuentaBancaria
+    numeroCuenta: Annotated[str, Field(strict=True, pattern=r'^\d{6,20}$')]
+
+
 class CuentaAbonoEnmascarada(Esquema):
     titular: str
     banco: str
-    tipoCuenta: Literal['CORRIENTE', 'VISTA', 'AHORRO', 'CUENTA_RUT']
+    tipoCuenta: TipoCuentaBancaria
     numeroEnmascarado: str
 
 

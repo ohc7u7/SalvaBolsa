@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app.nucleo.errores import ErrorAPI
+from . import rut
 
 
 def error_interno():
@@ -33,6 +34,16 @@ def configuracion():
         return kid, clave
     except (KeyError, ValueError, TypeError, UnsupportedAlgorithm):
         raise error_interno() from None
+
+
+def validar(datos):
+    """Datos a cifrar, con el RUT del titular en forma canónica."""
+    try:
+        rut_titular = rut.normalizar(datos.rutTitular)
+    except ValueError:
+        raise ErrorAPI(422, 'RUT_INVALIDO', 'El RUT del titular no es válido',
+                       [dict(campo='rutTitular', motivo='Dígito verificador incorrecto', valor='')]) from None
+    return datos.model_dump() | {'rutTitular': rut_titular}
 
 
 def cifrar(identificador, datos):

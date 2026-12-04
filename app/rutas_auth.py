@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Response
 
 from .esquemas_auth import LoginRequest, RefreshRequest, TokenResponse
+from .esquemas_auth import RestablecerPasswordRequest
 from .sesion import ErrorAPI, sesion_verificada, sesion_opcional as autorizacion_opcional
 from .servicios import sesiones
 from .servicios import registro, correo_cuenta
@@ -38,8 +39,24 @@ def confirmar_verificacion_email(datos: TokenEnlaceRequest):
 @router.post("/verificacion-email/reenviar", operation_id="reenviarVerificacionEmail",
              status_code=202, response_model=MensajeGenerico,
              dependencies=[Depends(autorizacion_opcional)])
-def reenviar_verificacion_email(datos: EmailRequest):
-    return correo_cuenta.reenviar(datos.email)
+def reenviar_verificacion_email(datos: EmailRequest, background_tasks: BackgroundTasks):
+    background_tasks.add_task(correo_cuenta.reenviar, datos.email)
+    return {"mensaje": correo_cuenta.MENSAJE_REENVIO}
+
+
+@router.post("/password/recuperacion", operation_id="solicitarRecuperacionPassword",
+             status_code=202, response_model=MensajeGenerico,
+             dependencies=[Depends(autorizacion_opcional)])
+def solicitar_recuperacion_password(datos: EmailRequest, background_tasks: BackgroundTasks):
+    background_tasks.add_task(correo_cuenta.recuperar_password, datos.email)
+    return {"mensaje": correo_cuenta.MENSAJE_REENVIO}
+
+
+@router.post("/password/restablecer", operation_id="restablecerPassword", status_code=204,
+             dependencies=[Depends(autorizacion_opcional)])
+def restablecer_password(datos: RestablecerPasswordRequest):
+    correo_cuenta.restablecer_password(datos.token, datos.nuevaPassword)
+    return Response(status_code=204)
 
 
 @router.post("/login", operation_id="iniciarSesion", response_model=TokenResponse,

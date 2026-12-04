@@ -53,6 +53,10 @@ class TokenEnlaceRequest(BaseModel):
     token: str = Field(min_length=16, repr=False)
 
 
+class RestablecerPasswordRequest(TokenEnlaceRequest):
+    nuevaPassword: str = Field(repr=False)
+
+
 class CuentaRegistrada(BaseModel):
     usuarioId: UUID
     email: EmailStr

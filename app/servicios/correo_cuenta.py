@@ -17,6 +17,7 @@ from . import auditoria, reloj
 
 
 VIGENCIA_VERIFICACION = timedelta(hours=24)
+VIGENCIA_PASSWORD = timedelta(minutes=30)
 MENSAJE_REENVIO = "Si el correo está registrado, recibirás un enlace en los próximos minutos"
 logger = logging.getLogger(__name__)
 
@@ -180,3 +181,49 @@ def reenviar(email):
     for envio in envios:
         enviar_seguro(envio)
     return {"mensaje": MENSAJE_REENVIO}
+
+
+def recuperar_password(email):
+    envio = None
+    with psycopg.connect(row_factory=dict_row) as conn:
+        usuario = conn.execute("SELECT * FROM salvabolsa.usuarios WHERE email=%s FOR UPDATE",
+                               (email.lower(),)).fetchone()
+        if usuario is not None and usuario["estado"] in {"ACTIVA", "BLOQUEADA"}:
+            envio = emitir_token(conn, usuario["id"], "RESTABLECER_PASSWORD", VIGENCIA_PASSWORD)
+    enviar_seguro(envio)
+
+
+def restablecer_password(token, password):
+    from .claves import hash_clave
+    from .registro import validar_password
+    from .sesiones import revocar_todas
+
+    validar_password(password)
+    huella = sha256(token.encode("utf-8")).digest()
+    with psycopg.connect(row_factory=dict_row) as conn:
+        referencia = conn.execute(
+            "SELECT usuario_id,proposito FROM salvabolsa.tokens_cuenta WHERE token_hash=%s",
+            (huella,)).fetchone()
+        if referencia is None or referencia["proposito"] != "RESTABLECER_PASSWORD":
+            raise ErrorAPI(404, "RECURSO_NO_ENCONTRADO", "No se encontró el enlace.")
+        # El mismo bloqueo serializa emisión, consumo y login con la clave anterior.
+        usuario = conn.execute("SELECT * FROM salvabolsa.usuarios WHERE id=%s FOR UPDATE",
+                               (referencia["usuario_id"],)).fetchone()
+        fila = conn.execute("SELECT * FROM salvabolsa.tokens_cuenta WHERE token_hash=%s FOR UPDATE",
+                            (huella,)).fetchone()
+        if (usuario is None or usuario["estado"] not in {"ACTIVA", "BLOQUEADA"}
+                or fila is None or fila["proposito"] != "RESTABLECER_PASSWORD"):
+            raise ErrorAPI(404, "RECURSO_NO_ENCONTRADO", "No se encontró el enlace.")
+        if fila["consumido_at"] is not None:
+            raise ErrorAPI(409, "ENLACE_YA_USADO", "Este enlace ya fue utilizado; solicita uno nuevo")
+        instante = reloj.ahora(conn)
+        if instante >= fila["expira_at"]:
+            raise ErrorAPI(422, "ENLACE_EXPIRADO", "El enlace ha expirado; solicita uno nuevo.")
+        conn.execute("""UPDATE salvabolsa.usuarios SET password_hash=%s,
+            estado='ACTIVA', fallos_login=0, bloqueado_hasta=NULL WHERE id=%s""",
+                     (hash_clave(password), usuario["id"]))
+        conn.execute("""UPDATE salvabolsa.tokens_cuenta SET consumido_at=%s
+            WHERE usuario_id=%s AND proposito='RESTABLECER_PASSWORD' AND consumido_at IS NULL""",
+                     (instante, usuario["id"]))
+        revocar_todas(conn, usuario["id"], instante)
+        _auditar_cambio(conn, usuario, "PASSWORD_RESTABLECIDA")

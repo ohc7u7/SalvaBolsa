@@ -188,3 +188,9 @@ def cerrar_sesion(sid, sub):
         _validar(sesion, instante)
         conn.execute("UPDATE salvabolsa.sesiones SET revocada_at=%s WHERE id=%s", (instante, sid))
         _auditar(conn, "SESION_CERRADA", "sesiones", sid, {"revocada": False}, {"revocada": True})
+
+
+def revocar_todas(conn, usuario_id, instante):
+    """El llamador mantiene bloqueado al usuario y audita en esta transacción."""
+    conn.execute("""UPDATE salvabolsa.sesiones SET revocada_at=%s
+        WHERE usuario_id=%s AND revocada_at IS NULL""", (instante, usuario_id))

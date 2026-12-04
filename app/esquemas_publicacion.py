@@ -130,8 +130,9 @@ class DespublicarResponse(Esquema):
 
 class ConsultaPublicaciones(Esquema):
     fecha: date | None = None
-    page: Annotated[int, Field(ge=0, le=INT32_MAX)] = 0
-    size: Annotated[int, Field(ge=1, le=100)] = 20
+    page: Annotated[int, Field(ge=0, le=INT32_MAX,
+                               json_schema_extra=lambda s: (s.pop("maximum", None), s.update(format="int32")))] = 0
+    size: Annotated[int, Field(ge=1, le=100, json_schema_extra={"format": "int32"})] = 20
 
     @field_validator("page", "size", mode="before")
     @classmethod

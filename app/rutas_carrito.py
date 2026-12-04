@@ -25,7 +25,8 @@ def vaciar_carrito(vecino: UUID = Depends(vecino_actual)):
 
 
 @router.post('/items', operation_id='agregarAlCarrito', status_code=201,
-             response_model=Carrito, response_model_exclude_none=True)
+             response_model=Carrito, response_model_exclude_none=True,
+             openapi_extra=idempotencia.OPENAPI_CLAVE_OBLIGATORIA)
 def agregar_al_carrito(datos: AgregarItemCarritoRequest, vecino: UUID = Depends(vecino_actual),
                        clave: UUID = Depends(idempotencia.clave_obligatoria)):
     with psycopg.connect(row_factory=dict_row) as conn:

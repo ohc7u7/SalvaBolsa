@@ -10,7 +10,7 @@ router = APIRouter(prefix='/vecinos/me/pedidos', tags=['Reservas y Pagos'])
 
 
 @router.post('/{pedidoId}/pago', operation_id='iniciarPago', status_code=201,
-             response_model=SesionPago)
+             response_model=SesionPago, openapi_extra=idempotencia.OPENAPI_CLAVE_OBLIGATORIA)
 def iniciar_pago(pedidoId: UUID, datos: IniciarPagoRequest,
                  vecino: UUID = Depends(vecino_actual),
                  clave: UUID = Depends(idempotencia.clave_obligatoria)):

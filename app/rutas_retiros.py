@@ -22,7 +22,8 @@ def verificar(datos: SolicitudValidacionRetiro, comercio: UUID = Depends(comerci
     return resultado
 
 
-@router.post('/{validacionId}/confirmar', operation_id='confirmarEntrega', response_model=EntregaConfirmada)
+@router.post('/{validacionId}/confirmar', operation_id='confirmarEntrega', response_model=EntregaConfirmada,
+             openapi_extra=idempotencia.OPENAPI_CLAVE_OBLIGATORIA)
 def confirmar(validacionId: UUID, comercio: UUID = Depends(comercio_actual),
               clave: UUID = Depends(idempotencia.clave_obligatoria)):
     with psycopg.connect(row_factory=dict_row) as conn:

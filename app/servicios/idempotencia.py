@@ -13,12 +13,19 @@ from app.sesion import ErrorAPI
 from .reloj import ahora
 
 
+# La dependencia conserva el 400 propio por ausencia; OpenAPI documenta el requisito.
+OPENAPI_CLAVE_OBLIGATORIA = {"parameters": [{
+    "name": "X-Idempotency-Key", "in": "header", "required": True,
+    "schema": {"type": "string", "format": "uuid"},
+}]}
+
+
 def clave_por_hecho(hecho):
     """Identidad estable para operaciones y movimientos de un mismo hecho."""
     return uuid5(NAMESPACE_URL, f'salvabolsa:{hecho}')
 
 
-def clave_opcional(clave: Annotated[str | None, Header(alias="X-Idempotency-Key")] = None):
+def clave_opcional(clave: Annotated[str | None, Header(alias="X-Idempotency-Key", json_schema_extra={"format": "uuid"})] = None):
     if clave is None:
         return None
     try:
@@ -30,7 +37,7 @@ def clave_opcional(clave: Annotated[str | None, Header(alias="X-Idempotency-Key"
     raise ErrorAPI(400, "VALIDACION_ESQUEMA", "X-Idempotency-Key debe ser un UUID v4.")
 
 
-def clave_obligatoria(clave: Annotated[str | None, Header(alias="X-Idempotency-Key")] = None):
+def clave_obligatoria(clave: Annotated[str | None, Header(alias="X-Idempotency-Key", include_in_schema=False)] = None):
     if clave is None:
         raise ErrorAPI(400, "VALIDACION_ESQUEMA", "Falta X-Idempotency-Key.")
     return clave_opcional(clave)

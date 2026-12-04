@@ -1,4 +1,6 @@
 """Eventos de transferencias al comercio: firmados, idempotentes y con efecto en una transacción."""
+import logging
+
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -10,6 +12,7 @@ from app.repositorios import retiros_fondos as repo
 from . import estados, reloj, retiros_fondos
 
 LOCK_TIMEOUT = '5s'
+logger = logging.getLogger(__name__)
 
 
 def leer(cuerpo):
@@ -50,7 +53,8 @@ def procesar(datos):
         conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
         # Mismo orden de bloqueo que el planificador: comercio, transferencia, operación.
         fila, op = retiros_fondos.bloquear(conn, datos.referencia)
-        if op is None or (op['referencia_externa'] and op['referencia_externa'] != datos.transferenciaId):
+        # La referencia firmada identifica el retiro; transferenciaId puede cambiar entre reintentos.
+        if op is None:
             raise ErrorAPI(404, 'RECURSO_NO_ENCONTRADO', 'Transferencia desconocida.')
         if datos.monto != fila['monto_clp']:
             raise ErrorAPI(422, 'VALIDACION_ESQUEMA', 'El monto del evento no coincide con el retiro.')
@@ -58,11 +62,13 @@ def procesar(datos):
         evento = registrar_evento(conn, datos, op, instante)
         if evento:
             auditar(conn, 'eventos_pasarela', evento['id'], None, 'RECIBIDO')
-            if datos.tipo == 'TRANSFERENCIA_COMPLETADA':
-                if not op['referencia_externa']:
-                    repo.guardar_referencia(conn, op['id'], datos.transferenciaId)
+            if datos.tipo == 'TRANSFERENCIA_COMPLETADA' and fila['estado'] == 'EN_TRANSFERENCIA':
+                repo.guardar_referencia(conn, op['id'], datos.transferenciaId)
                 retiros_fondos.confirmar_transferencia(conn, fila, instante)
-            elif fila['estado'] == 'EN_TRANSFERENCIA':
+            elif datos.tipo == 'TRANSFERENCIA_COMPLETADA' and fila['estado'] == 'FALLIDO_REVERTIDO':
+                # El monto ya volvió al saldo: requiere conciliación manual con la pasarela.
+                logger.error('Transferencia completada para un retiro ya revertido: %s', fila['id'])
+            elif datos.tipo == 'TRANSFERENCIA_FALLIDA' and fila['estado'] == 'EN_TRANSFERENCIA':
                 fallida(conn, fila, op, instante)
             conn.execute("UPDATE salvabolsa.eventos_pasarela SET estado='PROCESADO',procesado_at=%s WHERE id=%s",
                          (instante, evento['id']))

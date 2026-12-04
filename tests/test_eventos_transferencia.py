@@ -169,14 +169,41 @@ def test_pg_evento_que_no_coincide(evento, cambio, codigo):
     assert transferencia(e)['estado'] == 'EN_TRANSFERENCIA' and not movimientos_resueltos(e)
 
 
-def test_pg_otra_transferencia_externa(evento):
+def reintentar(e, monkeypatch, referencia):
+    e['tiempo'][0] += timedelta(minutes=15)
+    monkeypatch.setattr(pasarela, 'transferir', lambda **kw: referencia)
+    assert retiros_fondos.enviar_pendientes() == 1
+    assert operacion(e)['referencia_externa'] == referencia
+
+
+def test_pg_reenvio_tras_nueva_referencia_se_ignora(evento, monkeypatch):
+    e = evento
+    assert e['mandar'](eventId='evt_falla', transferenciaId='tr_original', **FALLIDA).status_code == 200
+    reintentar(e, monkeypatch, 'tr_nueva')
+    res = e['mandar'](eventId='evt_falla', transferenciaId='tr_original', **FALLIDA)
+    assert (res.status_code, res.json()['resultado']) == (200, 'DUPLICADO_IGNORADO')
+    assert operacion(e)['referencia_externa'] == 'tr_nueva'
+
+
+def test_pg_completada_con_la_referencia_del_reintento(evento, monkeypatch):
     e = evento
     assert e['mandar'](transferenciaId='tr_original', **FALLIDA).status_code == 200
-    with e['pg']['conectar']() as conn:
-        conn.execute("UPDATE salvabolsa.operaciones_pasarela SET referencia_externa='tr_original'")
-    res = e['mandar'](transferenciaId='tr_ajena')
-    assert (res.status_code, res.json()['code']) == (404, 'RECURSO_NO_ENCONTRADO')
-    assert transferencia(e)['estado'] == 'EN_TRANSFERENCIA'
+    reintentar(e, monkeypatch, 'tr_original')
+    res = e['mandar'](transferenciaId='tr_nueva')
+    assert res.json()['estadoRetiro'] == 'TRANSFERIDO'
+    assert operacion(e)['referencia_externa'] == 'tr_nueva'
+
+
+def test_pg_completada_tras_reversion_queda_registrada(evento, caplog):
+    e = evento
+    e['tiempo'][0] = AHORA + timedelta(hours=24)
+    assert e['mandar'](transferenciaId='tr_original', **FALLIDA).json()['estadoRetiro'] == 'FALLIDO_REVERTIDO'
+    with caplog.at_level('ERROR', logger='app.servicios.eventos_transferencia'):
+        res = e['mandar'](transferenciaId='tr_tardia')
+    assert res.json()['estadoRetiro'] == 'FALLIDO_REVERTIDO'
+    assert any('revertido' in r.getMessage() for r in caplog.records)
+    assert operacion(e)['referencia_externa'] != 'tr_tardia'
+    assert saldo(e) == e['retiro']['monto_clp']
 
 
 def test_firma_vencida(monkeypatch):

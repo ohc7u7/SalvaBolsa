@@ -425,6 +425,37 @@ def test_pg_desorden(pg, escenario, primero):
     comprobar_dinero(pg)
 
 
+@pytest.mark.xfail(strict=False, reason=(
+    'Problema conocido pendiente de decisión del equipo: una aprobación de la sesión original '
+    'puede confirmar el pedido con un pago aplicado de monto distinto al total tras editar el carrito'))
+@pytest.mark.parametrize('primero', ['PAGO_RECHAZADO', 'SESION_VENCIDA'])
+@pytest.mark.parametrize('cantidad,total_final', [(1, 5980), (2, 2990)],
+                         ids=['agregar-bolsa', 'quitar-bolsa'])
+def test_pg_aprobacion_tras_editar_total_no_aplica_monto_distinto(pg, escenario, primero,
+                                                               cantidad, total_final):
+    pedido, datos, pub = escenario(cantidad=cantidad)
+    assert pedido['total'] == datos['monto'] == cantidad * 2990
+    res = enviar(pg['cliente'], datos | {'tipo': primero})
+    assert res.status_code == 200, res.text
+
+    if cantidad == 1:
+        res = agregar(pg, pub)
+        assert res.status_code == 201, res.text
+    else:
+        res = pg['cliente'].delete(BASE + '/items/' + pedido['items'][0]['itemId'],
+                                   headers=pg['headers'])
+        assert res.status_code == 200, res.text
+    assert filas(pg, 'SELECT total_clp FROM salvabolsa.pedidos WHERE id=%s',
+                 (pedido['pedidoId'],)) == [{'total_clp': total_final}]
+
+    # La misma sesión y el mismo monto originales, con un evento nuevo de aprobación.
+    enviar(pg['cliente'], datos | {'eventId': str(uuid4())})
+    assert filas(pg, """SELECT p.id, p.total_clp, pago.monto_clp
+        FROM salvabolsa.pedidos p JOIN salvabolsa.pagos pago ON pago.pedido_id=p.id
+        WHERE p.id=%s AND p.estado='CONFIRMADO' AND pago.aplicado
+          AND pago.monto_clp<>p.total_clp""", (pedido['pedidoId'],)) == []
+
+
 def test_pg_rechazo_vencido(pg, escenario, monkeypatch):
     _, datos, _ = escenario()
     monkeypatch.setattr(reloj, 'ahora', lambda c: AHORA + timedelta(minutes=10))

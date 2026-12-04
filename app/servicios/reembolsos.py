@@ -1,11 +1,14 @@
 """Reembolsos persistidos antes de comunicarse con la pasarela."""
 from datetime import timedelta
+import logging
 
 import psycopg
 from psycopg.rows import dict_row
 
 from app.integraciones import pasarela
 from . import estados, idempotencia, movimientos, reloj
+
+logger = logging.getLogger(__name__)
 
 
 def auditar(conn, tabla, identificador, anterior, nuevo):
@@ -48,7 +51,7 @@ def fallar(conn, reembolso, operacion, instante):
     agotado = instante >= operacion['reintentar_hasta']
     cambiar(conn, reembolso, operacion, instante,
         'FALLIDO' if agotado else 'REINTENTANDO', 'FALLIDA' if agotado else 'REINTENTANDO',
-        None if agotado else instante + timedelta(minutes=15))
+        None if agotado else min(instante + timedelta(minutes=15), operacion['reintentar_hasta']))
     return 'SIN_EFECTO' if agotado else 'REEMBOLSO_REINTENTO_PROGRAMADO'
 
 
@@ -93,7 +96,7 @@ def preparar(identificador):
             return None
         # Arrendamiento recuperable si el proceso cae durante la llamada externa.
         conn.execute('UPDATE salvabolsa.operaciones_pasarela SET proximo_intento_at=%s WHERE id=%s',
-                     (instante + timedelta(minutes=15), operacion['id']))
+                     (min(instante + timedelta(minutes=15), operacion['reintentar_hasta']), operacion['id']))
         intento = conn.execute("""INSERT INTO salvabolsa.intentos_pasarela(operacion_id,numero,iniciado_at)
             SELECT %s,coalesce(max(numero),0)+1,%s FROM salvabolsa.intentos_pasarela
             WHERE operacion_id=%s RETURNING id""", (operacion['id'], instante, operacion['id'])).fetchone()['id']
@@ -130,7 +133,30 @@ def finalizar(identificador, intento, referencia, eventos_previos):
             fallar(conn, reembolso, operacion, instante)
 
 
-def enviar_pendientes(limite):
+def enviar_uno(identificador):
+    # Lock de sesión: protege incluso una llamada externa que excede el arrendamiento.
+    # No mantiene una transacción ni locks de filas durante la comunicación.
+    # Al morir el proceso se libera; preparar conserva el plazo y la clave externa.
+    with psycopg.connect(row_factory=dict_row, autocommit=True) as guardia:
+        adquirido = guardia.execute("""SELECT pg_try_advisory_lock(
+            hashtextextended(%s, 0)) AS adquirido""", (f'envio-reembolso:{identificador}',)).fetchone()['adquirido']
+        if not adquirido:
+            return False
+        preparado = preparar(identificador)
+        if preparado is None:
+            return False
+        reembolso, intento, eventos = preparado
+        referencia = None
+        try:
+            referencia = pasarela.reembolsar(pago_id=reembolso['pago_id'],
+                idempotencia=reembolso['idempotencia'], monto=reembolso['monto_clp'])
+        except pasarela.ErrorPasarela:
+            pass
+        finalizar(reembolso['id'], intento, referencia, eventos)
+        return True
+
+
+def enviar_pendientes(limite=100, *, verificar=None):
     if type(limite) is not int or limite < 1:
         raise ValueError('Límite inválido.')
     with psycopg.connect(row_factory=dict_row) as conn:
@@ -140,16 +166,10 @@ def enviar_pendientes(limite):
             (reloj.ahora(conn), limite)).fetchall()
     enviados = 0
     for fila in candidatos:
-        preparado = preparar(fila['reembolso_id'])
-        if preparado is None:
-            continue
-        reembolso, intento, eventos = preparado
-        referencia = None
+        if verificar:
+            verificar()
         try:
-            referencia = pasarela.reembolsar(pago_id=reembolso['pago_id'],
-                idempotencia=reembolso['idempotencia'], monto=reembolso['monto_clp'])
-        except pasarela.ErrorPasarela:
-            pass
-        finalizar(reembolso['id'], intento, referencia, eventos)
-        enviados += 1
+            enviados += int(enviar_uno(fila['reembolso_id']))
+        except Exception:
+            logger.error('No se pudo procesar un reembolso.')
     return enviados

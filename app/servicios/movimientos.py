@@ -22,6 +22,13 @@ def liquidar_retiro(conn, pedido, instante):
         liquidacion_id=liquidacion['id'], actor_tipo='COMERCIO')
 
 
+def compensar_no_retiro(conn, pedido, pago_id, liquidacion_id, monto):
+    if monto > 0:
+        return registrar(conn, hecho=f"no-retiro:{pedido['id']}", comercio_id=pedido['comercio_id'],
+            monto=monto, origen='EN_CUSTODIA', destino='DISPONIBLE', pago_id=pago_id,
+            liquidacion_id=liquidacion_id, actor_tipo='SISTEMA')
+
+
 def registrar(conn, *, hecho, comercio_id, monto, origen, destino, pago_id=None,
               liquidacion_id=None, reembolso_id=None, transferencia_id=None, actor_tipo='PASARELA'):
     if type(monto) is not int or monto <= 0:

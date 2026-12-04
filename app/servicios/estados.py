@@ -25,6 +25,23 @@ def retirar_pedido(conn, pedido, instante):
     cambiar_pedido(conn, pedido, instante, 'RETIRADO', actor_tipo='COMERCIO')
 
 
+def no_retirar_pedido(conn, pedido, instante):
+    """Requiere vecino y pedido bloqueados; nunca omite bolsas del pedido."""
+    detalles = conn.execute("""SELECT r.id AS reserva_id, r.estado AS reserva_estado,
+        b.id AS bolsa_id, b.estado AS bolsa_estado
+        FROM salvabolsa.detalles_pedido d JOIN salvabolsa.reservas r ON r.detalle_id=d.id
+        JOIN salvabolsa.bolsas b ON b.id=r.bolsa_id
+        WHERE d.pedido_id=%s AND d.quitado_at IS NULL AND r.estado='ADJUDICADA'
+        ORDER BY b.id FOR UPDATE OF b""", (pedido['id'],)).fetchall()
+    for detalle in detalles:
+        conn.execute("UPDATE salvabolsa.reservas SET estado='NO_RETIRADA', cerrada_at=%s WHERE id=%s",
+                     (instante, detalle['reserva_id']))
+        auditar(conn, 'reservas', detalle['reserva_id'], detalle['reserva_estado'], 'NO_RETIRADA')
+        conn.execute("UPDATE salvabolsa.bolsas SET estado='EXPIRADA' WHERE id=%s", (detalle['bolsa_id'],))
+        auditar(conn, 'bolsas', detalle['bolsa_id'], detalle['bolsa_estado'], 'EXPIRADA')
+    cambiar_pedido(conn, pedido, instante, 'NO_RETIRADO')
+
+
 def auditar(conn, entidad, identificador, anterior, nuevo, vecino=None, actor_tipo=None):
     auditoria.registrar(conn, actor_tipo=actor_tipo or ('VECINO' if vecino else 'SISTEMA'),
                         actor_usuario_id=vecino, accion='CAMBIAR_ESTADO', entidad=entidad,

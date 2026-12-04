@@ -1,12 +1,13 @@
 import hmac
 import os
 from uuid import UUID
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.security import APIKeyHeader
 from pydantic import AwareDatetime, BaseModel
 
-from app.servicios import vencimientos
+from app.servicios import liquidacion, vencimientos
 from app.sesion import ErrorAPI
 
 router = APIRouter(prefix='/internal/procesos')
@@ -39,6 +40,8 @@ class ResultadoExpiracionBolsas(BaseModel):
 def ejecutar(accion):
     try:
         return accion()
+    except ErrorAPI:
+        raise
     except Exception:
         raise ErrorAPI(500, 'ERROR_INTERNO', 'No se pudo completar la solicitud.') from None
 
@@ -53,3 +56,35 @@ def liberar_retenciones():
              response_model=ResultadoExpiracionBolsas, dependencies=[Depends(autenticar)])
 def expirar_bolsas():
     return ejecutar(vencimientos.expirar_bolsas)
+
+
+class CierreNoRetiroRequest(BaseModel):
+    comercioId: UUID = None
+
+
+class LiquidacionNoRetiro(BaseModel):
+    pedidoId: UUID
+    numeroPedido: str
+    montoTotal: int
+    porcentajeComercio: int
+    porcentajeReembolso: int
+    compensacionComercio: int
+    reembolsoVecino: int
+    corteCierre: AwareDatetime
+    liquidadoEn: AwareDatetime
+    estadoReembolso: Literal['SOLICITADO', 'REINTENTANDO', 'COMPLETADO', 'FALLIDO'] | None = None
+
+
+class ResultadoCierreNoRetiro(BaseModel):
+    ejecutadoEn: AwareDatetime
+    comerciosProcesados: int
+    liquidaciones: list[LiquidacionNoRetiro]
+    totalCompensado: int
+    totalReembolsado: int
+
+
+@router.post('/cierre/liquidar-no-retiro', operation_id='ejecutarCierreNoRetiro',
+             response_model=ResultadoCierreNoRetiro, response_model_exclude_none=True,
+             dependencies=[Depends(autenticar)])
+def liquidar_no_retiro(datos: CierreNoRetiroRequest | None = None):
+    return ejecutar(lambda: liquidacion.liquidar_no_retiro(datos.comercioId if datos else None))

@@ -7,13 +7,13 @@ import time
 import psycopg
 from psycopg.rows import dict_row
 
-from app.servicios import vencimientos
+from app.servicios import liquidacion, reembolsos, vencimientos
 
 logger = logging.getLogger(__name__)
 INTERVALO = 10
 BLOQUEO = 1396852051
-# T17 puede agregar funciones que acepten verificar para comprobar el liderazgo.
-TAREAS = [vencimientos.liberar_retenciones, vencimientos.expirar_bolsas]
+TAREAS = [vencimientos.liberar_retenciones, vencimientos.expirar_bolsas,
+          liquidacion.liquidar_no_retiro, reembolsos.enviar_pendientes]
 
 
 class Parada(Exception):

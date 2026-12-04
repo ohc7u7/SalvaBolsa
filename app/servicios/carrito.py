@@ -29,6 +29,22 @@ def local(fecha):
     return fecha.astimezone(reloj.SANTIAGO)
 
 
+def presentar_item(detalle, *, retenido=True):
+    resultado = dict(itemId=detalle['id'], bolsaId=detalle['bolsa_id'],
+        publicacionId=detalle['publicacion_id'], categoria=CODIGO_POR_CATEGORIA[detalle['categoria']],
+        nombre=detalle['nombre'], precioRemate=detalle['precio_clp'],
+        valorMinimoGarantizado=detalle['valor_minimo_clp'], estadoBolsa='RESERVADA')
+    if retenido:
+        resultado['retencionExpiraEn'] = local(detalle['vence_at'])
+    return resultado
+
+
+def presentar_ventana(pedido, detalles):
+    return dict(inicio=local(pedido['inicio_retiro_at']),
+        fin=local(min(d['fin_at'] for d in detalles)),
+        limiteRetiro=local(pedido['limite_retiro_at']), corteCierre=local(pedido['cierre_at']))
+
+
 def obtener(conn, vecino, instante=None, politica=None):
     vecino_existente(conn, vecino)
     instante = instante or reloj.ahora(conn)
@@ -61,13 +77,9 @@ def obtener(conn, vecino, instante=None, politica=None):
             comercio=dict(comercioId=p['comercio_id'], nombreComercial=p['nombre_comercio'],
                           direccion=p['direccion_retiro_snapshot'],
                           comuna={'Temuco': 'TEMUCO', 'Padre Las Casas': 'PADRE_LAS_CASAS'}[p['comuna']]),
-            items=[dict(itemId=d['id'], bolsaId=d['bolsa_id'], publicacionId=d['publicacion_id'],
-                        categoria=CODIGO_POR_CATEGORIA[d['categoria']], nombre=d['nombre'],
-                        precioRemate=d['precio_clp'], valorMinimoGarantizado=d['valor_minimo_clp'],
-                        estadoBolsa='RESERVADA', retencionExpiraEn=local(d['vence_at'])) for d in activos],
-            total=p['total_clp'], ventana=dict(inicio=local(p['inicio_retiro_at']),
-                fin=local(min(d['fin_at'] for d in activos)), limiteRetiro=local(p['limite_retiro_at']),
-                corteCierre=local(p['cierre_at'])), retencionExpiraEn=local(p['vence_retencion_at']),
+            items=[presentar_item(d) for d in activos],
+            total=p['total_clp'], ventana=presentar_ventana(p, activos),
+            retencionExpiraEn=local(p['vence_retencion_at']),
             credencialDisponible=False, reembolsos=[], creadoEn=local(p['creado_at']),
             actualizadoEn=local(p['actualizado_at'])))
     respuesta = dict(pedidos=resultado, bolsasRetenidas=sum(len(p['items']) for p in resultado),

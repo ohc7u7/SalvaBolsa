@@ -19,6 +19,9 @@ from app.vista_pedido import ESTADO_API
 from . import credenciales, estados, movimientos, reembolsos, reloj
 
 
+LOCK_TIMEOUT = '5s'
+
+
 class WebhookEventoPago(BaseModel):
     model_config = ConfigDict(extra='ignore', strict=True)
     eventId: str = Field(max_length=150)
@@ -124,7 +127,7 @@ def bloquear(conn, datos):
             if not propia and necesarias[candidata['publicacion_id']] <= 0:
                 continue
             bolsa = conn.execute("""SELECT * FROM salvabolsa.bolsas WHERE id=%s
-                AND (%s OR estado='DISPONIBLE') FOR UPDATE SKIP LOCKED""",
+                AND (%s OR estado='DISPONIBLE') FOR UPDATE""",
                 (candidata['id'], propia)).fetchone()
             if bolsa:
                 bolsas.append(bolsa)
@@ -236,6 +239,8 @@ def aprobar(conn, datos, pedido, pago, detalles, bolsas, instante):
 
 def procesar(datos):
     with psycopg.connect(row_factory=dict_row) as conn:
+        # Solo una constante interna; el timeout aborta el evento para su reintento.
+        conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
         pedido, pago, detalles, bolsas, instante = bloquear(conn, datos)
         reembolso = None
         if datos.tipo.startswith('REEMBOLSO_'):

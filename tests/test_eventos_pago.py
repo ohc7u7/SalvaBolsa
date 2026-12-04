@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -130,6 +130,22 @@ def test_error_inesperado_no_filtra(cliente, monkeypatch):
     assert res.status_code == 500 and 'privado' not in res.text
 
 
+def test_lock_timeout_revierte_y_responde_error_interno(cliente, monkeypatch):
+    conn = MagicMock()
+    conn.__enter__.return_value = conn
+    monkeypatch.setattr(psycopg, 'connect', lambda **kw: conn)
+    monkeypatch.setattr(eventos_pago, 'bloquear',
+                        MagicMock(side_effect=psycopg.errors.LockNotAvailable('privado')))
+    enviar_reembolsos = MagicMock()
+    monkeypatch.setattr(reembolsos, 'enviar_pendientes', enviar_reembolsos)
+    res = enviar(cliente, CUERPO)
+    assert res.status_code == 500 and res.json()['code'] == 'ERROR_INTERNO'
+    assert 'privado' not in res.text
+    assert conn.__exit__.call_args.args[0] is psycopg.errors.LockNotAvailable
+    enviar_reembolsos.assert_not_called()
+    assert all('INSERT' not in call.args[0] for call in conn.execute.call_args_list)
+
+
 @pytest.fixture
 def escenario(pg, claves, monkeypatch):
     monkeypatch.setenv('SALVABOLSA_PASARELA_SECRETO', SECRETO)
@@ -166,6 +182,73 @@ def liberar(pg, instante):
             estados.liberar_pedido(conn, pedido, instante, True)
             return True
     return False
+
+
+@pytest.mark.parametrize('desenlace', ['rollback', 'reservada', 'timeout'])
+def test_pg_tardio_espera_bolsa_bloqueada(pg, escenario, monkeypatch, desenlace):
+    pedido, datos, pub = escenario(stock=1)
+    instante = datetime.fromisoformat(pedido['retencionExpiraEn']) + timedelta(seconds=30)
+    monkeypatch.setattr(reloj, 'ahora', lambda c: instante)
+    assert liberar(pg, instante)
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'ANULADO'}]
+    bolsas = filas(pg, 'SELECT id,estado FROM salvabolsa.bolsas WHERE publicacion_id=%s', (pub,))
+    assert len(bolsas) == 1 and bolsas[0]['estado'] == 'DISPONIBLE'
+    tablas = ('eventos_pasarela', 'reembolsos', 'pagos', 'pedidos', 'reservas',
+              'bolsas', 'auditoria', 'movimientos_financieros', 'operaciones_pasarela',
+              'notificaciones', 'credenciales_retiro')
+    antes = {t: filas(pg, f'SELECT * FROM salvabolsa.{t} ORDER BY id') for t in tablas}
+    if desenlace == 'timeout':
+        monkeypatch.setattr(eventos_pago, 'LOCK_TIMEOUT', '1s')
+    nombre = 'r2_' + uuid4().hex
+    monkeypatch.setattr(psycopg, 'connect',
+                        lambda **kw: pg['conectar'](application_name=nombre, **kw))
+    # Conexiones independientes: titular del lock, webhook en otro hilo y observador.
+    with pg['conectar']() as titular, pg['conectar'](autocommit=True) as observador:
+        titular.execute('SELECT id FROM salvabolsa.bolsas WHERE id=%s FOR UPDATE',
+                        (bolsas[0]['id'],))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            futuro = pool.submit(enviar, TestClient(app), datos)
+            try:
+                limite = time.monotonic() + 3
+                esperando = False
+                pausa = Event()
+                while time.monotonic() < limite:
+                    esperando = observador.execute("""SELECT 1 FROM pg_stat_activity
+                        WHERE application_name=%s AND wait_event_type='Lock'
+                          AND %s=ANY(pg_blocking_pids(pid))""",
+                        (nombre, titular.info.backend_pid)).fetchone() is not None
+                    if esperando or futuro.done():
+                        break
+                    pausa.wait(0.01)
+                assert esperando, 'El webhook debe esperar el lock de la bolsa disponible'
+                if desenlace == 'reservada':
+                    titular.execute("UPDATE salvabolsa.bolsas SET estado='RESERVADA' WHERE id=%s",
+                                    (bolsas[0]['id'],))
+                    estados.auditar(titular, 'bolsas', bolsas[0]['id'], 'DISPONIBLE', 'RESERVADA')
+                    titular.commit()
+                elif desenlace == 'rollback':
+                    titular.rollback()
+                res = futuro.result(timeout=7)
+            finally:
+                # Liberar incluso si falla la sincronizacion, antes de esperar al hilo.
+                titular.rollback()
+    if desenlace == 'timeout':
+        assert res.status_code == 500 and res.json()['code'] == 'ERROR_INTERNO'
+        for tabla in tablas:
+            assert filas(pg, f'SELECT * FROM salvabolsa.{tabla} ORDER BY id') == antes[tabla]
+        # El mismo evento se puede reintentar tras liberar el lock.
+        res = enviar(pg['cliente'], datos)
+        assert res.status_code == 200, res.text
+        assert res.json()['resultado'] == 'PROCESADO'
+        assert res.json()['efecto'] == 'PAGO_TARDIO_CONSOLIDADO'
+    else:
+        assert res.status_code == 200, res.text
+        assert res.json()['efecto'] == ('PAGO_TARDIO_CONSOLIDADO' if desenlace == 'rollback'
+                                       else 'PAGO_TARDIO_REEMBOLSO_TOTAL')
+    reintegros = filas(pg, 'SELECT monto_clp FROM salvabolsa.reembolsos')
+    assert reintegros == ([{'monto_clp': datos['monto']}] if desenlace == 'reservada' else [])
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.eventos_pasarela')) == 1
+    comprobar_dinero(pg)
 
 
 def test_pg_confirmado_duplicado_y_auditoria(pg, escenario):

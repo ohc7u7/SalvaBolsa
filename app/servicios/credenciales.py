@@ -142,7 +142,8 @@ def emitir(conn, pedido, instante, *, actor_tipo='SISTEMA'):
     anterior = conn.execute("""SELECT * FROM salvabolsa.credenciales_retiro
         WHERE pedido_id=%s ORDER BY (invalidada_at IS NULL) DESC, emitida_at DESC, id LIMIT 1""",
         (pedido['id'],)).fetchone()
-    if anterior and anterior['invalidada_at'] is None and instante < anterior['expira_at']:
+    if (anterior and anterior['invalidada_at'] is None and instante < anterior['expira_at']
+            and anterior['clave_version'] == config[2]):
         return anterior
     invalidar(conn, pedido['id'], instante, actor_tipo=actor_tipo)
     # Evitar bloquear credenciales que otra transacción está invalidando.

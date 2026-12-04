@@ -311,6 +311,32 @@ def test_pg_misma_credencial_y_rotacion_exacta(pg, claves, monkeypatch):
         assert encontrada is None or encontrada['id'] != guardadas[0]['id']
 
 
+def test_pg_rotacion_por_cambio_de_kid(pg, claves, monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_QR_KID', 'sb-qr-1')
+    codigos = iter([7, 8])
+    monkeypatch.setattr(servicio.secrets, 'randbelow', lambda n: next(codigos))
+    pid = confirmar(pg)
+    primera = leer(pg, pid)
+    assert primera.status_code == 200
+    anterior = primera.json()
+    assert jwt.get_unverified_header(anterior['qrToken'])['kid'] == 'sb-qr-1'
+
+    monkeypatch.setenv('SALVABOLSA_QR_KID', 'sb-qr-2')
+    respuesta = leer(pg, pid)
+    assert respuesta.status_code == 200
+    nueva = respuesta.json()
+    assert nueva['credencialId'] != anterior['credencialId']
+    assert jwt.get_unverified_header(nueva['qrToken'])['kid'] == 'sb-qr-2'
+    guardada = filas(pg, 'SELECT * FROM salvabolsa.credenciales_retiro WHERE id=%s',
+        (UUID(anterior['credencialId']),))[0]
+    assert guardada['invalidada_at'] is not None
+    with pg['conectar']() as conn:
+        assert servicio.buscar_por_codigo(conn, guardada['comercio_id'], anterior['codigoRespaldo']) is None
+    registros = filas(pg, "SELECT accion FROM salvabolsa.auditoria WHERE entidad='credenciales_retiro'")
+    assert sorted(r['accion'] for r in registros) == [
+        'CREDENCIAL_EMITIDA', 'CREDENCIAL_INVALIDADA', 'CREDENCIAL_ROTADA']
+
+
 def test_pg_rotaciones_simultaneas(pg, claves, monkeypatch):
     pid = confirmar(pg)
     primera = leer(pg, pid).json()

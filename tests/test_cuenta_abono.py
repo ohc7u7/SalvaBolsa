@@ -133,3 +133,34 @@ def test_pg_retiro_anterior_conserva_su_cuenta(fondos):
     detalle = e['pg']['cliente'].get('/api/v1/comercios/me/finanzas/retiros-fondos/' + retiro_id,
                                      headers=e['headers'])
     assert detalle.json()['cuentaDestino']['numeroEnmascarado'] == '****7890'
+
+
+def assert_restringido(res, motivo, valor):
+    assert (res.status_code, res.json()['code']) == (409, 'CAMBIO_RESTRINGIDO')
+    assert res.json()['details'] == [dict(campo='cuentaAbono', motivo=motivo, valor=valor)]
+
+
+def test_pg_restringe_con_pedidos_pendientes(fondos):
+    e = fondos
+    assert filas(e['pg'], "SELECT * FROM salvabolsa.pedidos WHERE comercio_id=%s AND estado='CONFIRMADO'",
+                 (e['cid'],))
+    assert_restringido(registrar(e, NUEVOS), 'Pedidos pendientes de retiro', '1')
+    original, = cuentas(e)
+    assert original['id'] == e['cuenta']['id'] and original['desactivada_at'] is None
+
+
+def test_pg_restringe_con_retiro_en_curso(fondos):
+    e = fondos
+    assert solicitar(e).status_code == 201
+    retiro = filas(e['pg'], 'SELECT id FROM salvabolsa.transferencias')[0]['id']
+    with e['pg']['conectar']() as conn:
+        conn.execute("UPDATE salvabolsa.pedidos SET estado='RETIRADO' WHERE comercio_id=%s", (e['cid'],))
+    assert_restringido(registrar(e, NUEVOS), 'Retiro de fondos EN_TRANSFERENCIA', str(retiro))
+    assert len(cuentas(e)) == 1
+
+
+def test_pg_primera_cuenta_con_pedidos_pendientes(fondos):
+    e = fondos
+    with e['pg']['conectar']() as conn:
+        conn.execute('DELETE FROM salvabolsa.cuentas_abono WHERE comercio_id=%s', (e['cid'],))
+    assert registrar(e).status_code == 200

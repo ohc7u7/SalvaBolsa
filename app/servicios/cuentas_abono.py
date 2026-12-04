@@ -72,6 +72,20 @@ def descifrar(fila):
         raise error_interno() from None
 
 
+def restriccion(conn, comercio_id):
+    """Solo cambiar la cuenta se restringe; registrar la primera siempre se permite."""
+    curso = repo_retiros.en_curso(conn, comercio_id)
+    if curso:
+        raise ErrorAPI(409, 'CAMBIO_RESTRINGIDO',
+                       'No puedes cambiar la cuenta de abono mientras hay un retiro de fondos en curso',
+                       [dict(campo='cuentaAbono', motivo='Retiro de fondos EN_TRANSFERENCIA', valor=str(curso['id']))])
+    pendientes = repo.pedidos_pendientes(conn, comercio_id)
+    if pendientes:
+        raise ErrorAPI(409, 'CAMBIO_RESTRINGIDO',
+                       'No puedes cambiar la cuenta de abono mientras tengas pedidos pendientes de retiro',
+                       [dict(campo='cuentaAbono', motivo='Pedidos pendientes de retiro', valor=str(pendientes))])
+
+
 def registrar(conn, comercio_id, datos):
     """Registra la cuenta activa del comercio; el bloqueo del comercio serializa los cambios."""
     datos = validar(datos)
@@ -79,6 +93,7 @@ def registrar(conn, comercio_id, datos):
         raise ErrorAPI(404, 'RECURSO_NO_ENCONTRADO', 'No se encontró el comercio.')
     anterior = repo.activa(conn, comercio_id)
     if anterior is not None:
+        restriccion(conn, comercio_id)
         # La fila anterior se conserva: los retiros ya solicitados apuntan a ella.
         repo.desactivar(conn, anterior['id'])
         estados.auditar(conn, 'cuentas_abono', anterior['id'], 'ACTIVA', 'DESACTIVADA', actor_tipo='COMERCIO')

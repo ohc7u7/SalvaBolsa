@@ -14,3 +14,8 @@ def insertar(conn, identificador, comercio_id, cifrados, kid, ultimos_4):
 
 def desactivar(conn, identificador):
     conn.execute('UPDATE salvabolsa.cuentas_abono SET desactivada_at=now() WHERE id=%s', (identificador,))
+
+
+def pedidos_pendientes(conn, comercio_id):
+    return conn.execute('''SELECT count(*) AS n FROM salvabolsa.pedidos
+        WHERE comercio_id=%s AND estado='CONFIRMADO' ''', (comercio_id,)).fetchone()['n']

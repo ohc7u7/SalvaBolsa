@@ -77,6 +77,11 @@ def registrar(conn, comercio_id, datos):
     datos = validar(datos)
     if repo_retiros.comercio(conn, comercio_id, bloquear=True) is None:
         raise ErrorAPI(404, 'RECURSO_NO_ENCONTRADO', 'No se encontró el comercio.')
+    anterior = repo.activa(conn, comercio_id)
+    if anterior is not None:
+        # La fila anterior se conserva: los retiros ya solicitados apuntan a ella.
+        repo.desactivar(conn, anterior['id'])
+        estados.auditar(conn, 'cuentas_abono', anterior['id'], 'ACTIVA', 'DESACTIVADA', actor_tipo='COMERCIO')
     identificador = uuid4()
     fila = repo.insertar(conn, identificador, comercio_id, cifrar(identificador, datos),
                          configuracion()[0], datos['numeroCuenta'][-4:])

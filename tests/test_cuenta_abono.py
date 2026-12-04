@@ -103,3 +103,33 @@ def test_pg_habilita_el_retiro_de_fondos(fondos):
     res = solicitar(e)
     assert res.status_code == 201
     assert res.json()['cuentaDestino']['numeroEnmascarado'] == '****4821'
+
+
+NUEVOS = DATOS | dict(titular='Otro titular', rutTitular='5126665-K', banco='Banco nuevo',
+                      tipoCuenta='VISTA', numeroCuenta='99887766')
+
+
+def test_pg_reemplaza_y_conserva_la_anterior(cuenta):
+    assert registrar(cuenta).status_code == 200
+    res = registrar(cuenta, NUEVOS)
+    assert res.status_code == 200
+    assert res.json() == dict(titular='Otro titular', banco='Banco nuevo', tipoCuenta='VISTA',
+                              numeroEnmascarado='****7766')
+    anterior, actual = cuentas(cuenta)
+    assert anterior['desactivada_at'] is not None and actual['desactivada_at'] is None
+    assert cuentas_abono.descifrar(anterior) == DATOS
+    assert cuentas_abono.descifrar(actual) == NUEVOS
+
+
+def test_pg_retiro_anterior_conserva_su_cuenta(fondos):
+    e = fondos
+    assert solicitar(e).status_code == 201
+    retiro = e['pg']['cliente'].get('/api/v1/comercios/me/finanzas/retiros-fondos', headers=e['headers'])
+    retiro_id = retiro.json()['items'][0]['retiroFondosId']
+    with e['pg']['conectar']() as conn:
+        conn.execute("UPDATE salvabolsa.transferencias SET estado='TRANSFERIDO',confirmada_at=now()")
+        conn.execute("UPDATE salvabolsa.pedidos SET estado='RETIRADO' WHERE comercio_id=%s", (e['cid'],))
+    assert registrar(e, NUEVOS).status_code == 200
+    detalle = e['pg']['cliente'].get('/api/v1/comercios/me/finanzas/retiros-fondos/' + retiro_id,
+                                     headers=e['headers'])
+    assert detalle.json()['cuentaDestino']['numeroEnmascarado'] == '****7890'

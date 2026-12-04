@@ -10,3 +10,7 @@ def insertar(conn, identificador, comercio_id, cifrados, kid, ultimos_4):
     return conn.execute('''INSERT INTO salvabolsa.cuentas_abono
         (id,comercio_id,datos_cifrados,clave_version,ultimos_4) VALUES (%s,%s,%s,%s,%s) RETURNING *''',
         (identificador, comercio_id, cifrados, kid, ultimos_4)).fetchone()
+
+
+def desactivar(conn, identificador):
+    conn.execute('UPDATE salvabolsa.cuentas_abono SET desactivada_at=now() WHERE id=%s', (identificador,))

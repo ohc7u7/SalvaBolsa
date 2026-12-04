@@ -220,6 +220,14 @@ def aprobar(conn, datos, pedido, pago, detalles, bolsas, instante):
         pedido['estado'] = nuevo
     if motivo:
         reembolsos.crear(conn, pago, pago['monto_clp'], motivo)
+        if motivo == 'PAGO_TARDIO':
+            fila = conn.execute("""INSERT INTO salvabolsa.notificaciones
+                (usuario_id,pedido_id,tipo,deduplicacion,programada_at)
+                VALUES (%s,%s,'PAGO_TARDIO_REEMBOLSO_TOTAL',%s,%s)
+                ON CONFLICT (deduplicacion) DO NOTHING RETURNING id""",
+                (pedido['vecino_id'], pedido['id'], f"pago-tardio:{pago['id']}", instante)).fetchone()
+            if fila:
+                auditar(conn, 'notificaciones', fila['id'], None, 'PENDIENTE')
     else:
         credenciales.emitir(conn, pedido, instante, actor_tipo='PASARELA')
         notificar(conn, pedido, instante)

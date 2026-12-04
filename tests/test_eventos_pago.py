@@ -217,6 +217,47 @@ def test_pg_tardio_y_retencion_exacta(pg, escenario, monkeypatch, segundos, libe
     comprobar_dinero(pg)
 
 
+def test_pg_tardio_sin_bolsas_notifica_vecino_una_vez_y_audita(pg, escenario, monkeypatch):
+    pedido, datos, _ = escenario(stock=1)
+    instante = datetime.fromisoformat(pedido['retencionExpiraEn']) + timedelta(seconds=30)
+    monkeypatch.setattr(reloj, 'ahora', lambda c: instante)
+    liberar(pg, instante)
+    filas(pg, "UPDATE salvabolsa.bolsas SET estado='EXPIRADA' RETURNING id")
+    pago = filas(pg, 'SELECT id FROM salvabolsa.pagos')[0]
+
+    res = enviar(pg['cliente'], datos)
+    assert res.status_code == 200, res.text
+    assert res.json()['efecto'] == 'PAGO_TARDIO_REEMBOLSO_TOTAL'
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'CANCELADO_REEMBOLSO'}]
+    assert filas(pg, 'SELECT motivo,monto_clp FROM salvabolsa.reembolsos') == [
+        {'motivo': 'PAGO_TARDIO', 'monto_clp': datos['monto']}]
+
+    def comprobar_notificacion():
+        notificaciones = filas(pg, 'SELECT * FROM salvabolsa.notificaciones')
+        assert len(notificaciones) == 1
+        fila = notificaciones[0]
+        assert fila['usuario_id'] == pg['vecino']
+        assert str(fila['pedido_id']) == pedido['pedidoId']
+        assert fila['tipo'] == 'PAGO_TARDIO_REEMBOLSO_TOTAL'
+        assert fila['deduplicacion'] == f"pago-tardio:{pago['id']}"
+        assert fila['estado'] == 'PENDIENTE'
+        assert fila['programada_at'] == instante
+        assert filas(pg, """SELECT entidad_id,actor_tipo,antes,despues FROM salvabolsa.auditoria
+            WHERE entidad='notificaciones'""") == [dict(entidad_id=str(fila['id']),
+                actor_tipo='PASARELA', antes={'estado': None}, despues={'estado': 'PENDIENTE'})]
+
+    comprobar_notificacion()
+    repetido = enviar(pg['cliente'], datos)
+    assert repetido.status_code == 200, repetido.text
+    assert repetido.json()['resultado'] == 'DUPLICADO_IGNORADO'
+    comprobar_notificacion()
+    otro = enviar(pg['cliente'], datos | {'eventId': str(uuid4())})
+    assert otro.status_code == 200, otro.text
+    assert otro.json()['efecto'] == 'SIN_EFECTO'
+    comprobar_notificacion()
+    comprobar_dinero(pg)
+
+
 def test_pg_limite_exacto(pg, escenario, monkeypatch):
     pedido, datos, _ = escenario()
     instante = datetime.fromisoformat(pedido['ventana']['limiteRetiro'])

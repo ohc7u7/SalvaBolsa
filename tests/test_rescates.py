@@ -82,7 +82,7 @@ def pedidos(monkeypatch):
 def test_metricas_usan_precios_de_cada_unidad_retirada(pedidos, firmar):
     (titular, otro), agregar = pedidos
     cliente = TestClient(app)
-    ruta = "/vecinos/me/metricas"
+    ruta = "/api/v1/vecinos/me/metricas"
     cabecera = firmar(titular, rol="VECINO")
     assert cliente.get(ruta, headers=cabecera).json() == {"bolsasRescatadas": 0, "ahorroAcumulado": 0}
     agregar(titular, "RETIRADO", [2990, 4500])
@@ -169,7 +169,7 @@ def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos, fi
             VALUES (%s,1,now(),'SIN_RESPUESTA')
         """, (operacion,))
         conn.execute("UPDATE reembolsos SET estado='REINTENTANDO' WHERE id=%s", (devolucion["id"],))
-        res = TestClient(app).get("/vecinos/me/pedidos?grupo=HISTORIAL", headers=firmar(vecino, rol="VECINO"))
+        res = TestClient(app).get("/api/v1/vecinos/me/pedidos?grupo=HISTORIAL", headers=firmar(vecino, rol="VECINO"))
         assert res.status_code == 200, res.text
         compra = res.json()["items"][0]
         assert compra["liquidacion"]["compensacionComercio"] == 1396
@@ -181,7 +181,7 @@ def test_reembolsos_usan_el_importe_registrado_y_los_intentos_reales(pedidos, fi
 def test_historial_http_paginado(pedidos, firmar):
     (titular, otro), agregar = pedidos
     cliente = TestClient(app)
-    url = "/vecinos/me/pedidos"
+    url = "/api/v1/vecinos/me/pedidos"
     headers = firmar(titular, rol="VECINO")
     assert cliente.get(url, headers=headers).json() == {
         "items": [], "meta": {"page": 0, "size": 20, "totalItems": 0, "totalPages": 0}}
@@ -220,7 +220,7 @@ def test_reserva_liberada(pedidos, firmar, estado, segundos, esperado):
             FROM detalles_pedido d JOIN publicaciones pub ON pub.id=d.publicacion_id
             WHERE r.detalle_id=d.id AND d.pedido_id=%s
         """, (segundos, pedido))
-    respuesta = TestClient(app).get("/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
+    respuesta = TestClient(app).get("/api/v1/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
     assert respuesta.status_code == 200
     compra = respuesta.json()["items"][0]
     assert compra["items"][0]["estadoBolsa"] == esperado
@@ -238,7 +238,7 @@ def test_anulado_recupera_tres_quitadas_y_excluye_vacios(pedidos, firmar):
             UPDATE detalles_pedido SET quitado_at=now() + precio_clp * interval '1 second'
             WHERE pedido_id=ANY(%s)
         """, ([anulado, carrito],))
-    respuesta = TestClient(app).get("/vecinos/me/pedidos?size=1", headers=firmar(vecino, rol="VECINO"))
+    respuesta = TestClient(app).get("/api/v1/vecinos/me/pedidos?size=1", headers=firmar(vecino, rol="VECINO"))
     pagina = respuesta.json()
     assert pagina["meta"]["totalItems"] == 1
     assert [i["precioRemate"] for i in pagina["items"][0]["items"]] == [4000, 3000, 2000]
@@ -257,6 +257,6 @@ def test_fecha_del_detalle_quitado_suple_el_cierre_de_la_reserva(pedidos, firmar
             UPDATE reservas r SET estado='LIBERADA', cerrada_at=NULL
             FROM detalles_pedido d WHERE r.detalle_id=d.id AND d.pedido_id=%s
         """, (pedido,))
-    res = TestClient(app).get("/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
+    res = TestClient(app).get("/api/v1/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
     assert res.status_code == 200
     assert res.json()["items"][0]["items"][0]["estadoBolsa"] == esperado

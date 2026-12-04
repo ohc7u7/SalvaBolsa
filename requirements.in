@@ -6,3 +6,4 @@ httpx
 openapi-spec-validator
 PyJWT[crypto]
 email-validator
+argon2-cffi

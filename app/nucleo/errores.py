@@ -9,7 +9,8 @@ from starlette.exceptions import HTTPException
 
 
 class ErrorAPI(Exception):
-    def __init__(self, estado, codigo, mensaje, detalles=None):
+    def __init__(self, estado, codigo, mensaje, detalles=None, encabezados=None):
+        self.encabezados = encabezados
         self.estado = estado
         self.codigo = codigo
         self.mensaje = mensaje
@@ -17,7 +18,7 @@ class ErrorAPI(Exception):
 
 
 def respuesta_error(request: Request, error: ErrorAPI):
-    return JSONResponse(status_code=error.estado, content={
+    return JSONResponse(status_code=error.estado, headers=error.encabezados, content={
         "code": error.codigo, "message": error.mensaje, "details": error.detalles,
         "timestamp": datetime.now(ZoneInfo("America/Santiago")).isoformat(),
     })
@@ -53,7 +54,10 @@ def metodo_incorrecto(request: Request, exc: HTTPException):
     respuesta.headers.update(exc.headers or {})
     ruta = request.scope.get("route")
     if ruta is not None:
-        operaciones = request.app.openapi()["paths"].get(ruta.path_format, {})
+        rutas = request.app.openapi()["paths"]
+        operaciones = rutas.get(ruta.path_format)
+        if operaciones is None:
+            operaciones = rutas.get("/api/v1" + ruta.path_format, {})
         metodos = set(respuesta.headers.get("allow", "").split(", ")) - {""}
         metodos.update(m.upper() for m in operaciones if m in {"get", "head", "post", "put", "patch", "delete", "options", "trace"})
         if metodos:

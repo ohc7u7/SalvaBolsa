@@ -20,3 +20,21 @@ marcas de tiempo: los clientes omiten ambas al crear y las reciben al leer.
 Para verificar en el entorno local Windows, cargar entorno.ps1, establecer
 SALVA_TEST_POSTGRES=1 y ejecutar python -m pytest con el entorno virtual activo.
 La prueba de integración revierte los registros de prueba al finalizar.
+
+## 002: Idempotencia
+
+Aplicar `002_idempotencia.sql` despues de `001_fechas_plantillas.sql`.
+Crea las reservas de idempotencia por usuario y operacion, con vigencia de 24 horas.
+
+    psql -v ON_ERROR_STOP=1 -f migrations/002_idempotencia.sql
+
+## 003: Número de pedido
+
+Aplicar `003_numero_pedido.sql` después de 002, antes de habilitar el carrito:
+
+    psql -v ON_ERROR_STOP=1 -f migrations/003_numero_pedido.sql
+
+Crea `salvabolsa.pedidos_numero_seq`, iniciada después del mayor sufijo existente.
+El servicio forma `P-AAAAMMDD-NNNN` con la fecha del servidor en America/Santiago
+y un sufijo de al menos cuatro cifras. La secuencia no se reinicia cada día;
+los rollbacks pueden dejar huecos. Aplicar una sola vez.

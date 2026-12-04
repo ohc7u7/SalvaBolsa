@@ -14,7 +14,7 @@ def test_conexion_caida_devuelve_error_json(monkeypatch, firmar):
 
     monkeypatch.setattr(psycopg, "connect", sin_conexion)
     cliente = TestClient(app, raise_server_exceptions=False)
-    respuesta = cliente.get("/vecinos/me", headers=firmar(uuid4(), rol="VECINO"))
+    respuesta = cliente.get("/api/v1/vecinos/me", headers=firmar(uuid4(), rol="VECINO"))
     assert respuesta.status_code == 500
     assert respuesta.headers["content-type"].startswith("application/json")
     error = respuesta.json()
@@ -26,7 +26,7 @@ def test_conexion_caida_devuelve_error_json(monkeypatch, firmar):
 
 def test_validacion_identifica_campos_sin_repetir_datos(firmar):
     cliente = TestClient(app)
-    res = cliente.patch("/vecinos/me", headers=firmar(uuid4(), rol="VECINO"),
+    res = cliente.patch("/api/v1/vecinos/me", headers=firmar(uuid4(), rol="VECINO"),
                         json={"nombre": " ", "telefono": "dato-sensible"})
     assert res.status_code == 400
     detalles = res.json()["details"]
@@ -39,7 +39,7 @@ def test_ruta_y_metodo_devuelven_error_estandar():
     cliente = TestClient(app)
     for res, estado, codigo in [
         (cliente.get("/ruta-inexistente"), 404, "RECURSO_NO_ENCONTRADO"),
-        (cliente.delete("/vecinos/me"), 405, "METODO_NO_PERMITIDO"),
+        (cliente.delete("/api/v1/vecinos/me"), 405, "METODO_NO_PERMITIDO"),
     ]:
         assert res.status_code == estado
         assert res.json()["code"] == codigo
@@ -54,7 +54,7 @@ def test_excepcion_inesperada_devuelve_error_estandar(monkeypatch, firmar, orige
     monkeypatch.setattr(psycopg, "connect", fallo)
     cliente = TestClient(app, raise_server_exceptions=False)
     cabeceras = firmar(uuid4(), rol="VECINO") | {"Origin": origen}
-    res = cliente.get("/vecinos/me", headers=cabeceras)
+    res = cliente.get("/api/v1/vecinos/me", headers=cabeceras)
     assert res.headers.get("access-control-allow-origin") == (origen if permitido else None)
     if permitido:
         assert "Origin" in res.headers["vary"]
@@ -65,7 +65,7 @@ def test_excepcion_inesperada_devuelve_error_estandar(monkeypatch, firmar, orige
 @pytest.mark.parametrize("cuerpo", [b'{"nombre":"\xff"}', '{"nombre":"Ana"}'.encode("utf-16")])
 def test_json_con_codificacion_invalida(cuerpo, firmar):
     cabeceras = firmar(uuid4(), rol="VECINO") | {"Content-Type": "application/json"}
-    res = TestClient(app).patch("/vecinos/me", content=cuerpo, headers=cabeceras)
+    res = TestClient(app).patch("/api/v1/vecinos/me", content=cuerpo, headers=cabeceras)
     assert res.status_code == 400
     error = res.json()
     assert set(error) == {"code", "message", "details", "timestamp"}
@@ -74,9 +74,9 @@ def test_json_con_codificacion_invalida(cuerpo, firmar):
 
 
 @pytest.mark.parametrize("ruta,permitidos", [
-    ("/vecinos/me", {"GET", "PATCH"}),
-    ("/comercios/me/plantillas", {"GET", "POST"}),
-    (f"/comercios/me/plantillas/{uuid4()}", {"GET", "PUT"}),
+    ("/api/v1/vecinos/me", {"GET", "PATCH"}),
+    ("/api/v1/comercios/me/plantillas", {"GET", "POST"}),
+    (f"/api/v1/comercios/me/plantillas/{uuid4()}", {"GET", "PUT"}),
     ("/openapi.json", {"GET", "HEAD"}),
 ])
 def test_allow_incluye_todos_los_metodos_de_la_ruta(ruta, permitidos):

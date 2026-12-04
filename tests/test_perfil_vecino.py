@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 
-RUTA = "/vecinos/me"
+RUTA = "/api/v1/vecinos/me"
 
 
 def test_perfil_requiere_sesion_vecino(firmar):

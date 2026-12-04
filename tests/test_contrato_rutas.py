@@ -12,7 +12,7 @@ from app.main import app
 CONTRATO = yaml.safe_load((Path(__file__).resolve().parents[1] / 'docs/openapi.yaml').read_text(encoding='utf-8'))
 METODOS = {'get', 'post', 'put', 'patch', 'delete', 'head', 'options'}
 # Perfil comercial todavía no tiene router publicado.
-# Resumen, saldo, movimientos y webhook de transferencias siguen pendientes.
+# Resumen, saldo y movimientos siguen pendientes.
 # El módulo de detalle público existe, pero main no publica esa operación.
 PENDIENTES = {
     ('get', '/comercios/me'): 'Perfil comercial pendiente',
@@ -21,7 +21,6 @@ PENDIENTES = {
     ('get', '/comercios/me/finanzas/resumen-semanal'): 'Finanzas pendiente',
     ('get', '/comercios/me/finanzas/saldo'): 'Finanzas pendiente',
     ('get', '/comercios/me/finanzas/movimientos'): 'Finanzas pendiente',
-    ('post', '/webhooks/pasarela/transferencias'): 'Eventos de transferencias pendiente',
 }
 
 

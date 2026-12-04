@@ -1,10 +1,22 @@
+import hashlib
+import hmac
 import json
+import time
+from unittest.mock import MagicMock
 from uuid import uuid4
 
+import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
+from app.main import app
 from app.nucleo.errores import ErrorAPI
 from app.servicios import eventos_transferencia
+from test_carrito import filas, pg  # noqa: F401
+from test_contrato_rutas import validar_respuesta
+from test_retiros_fondos import clave_cuenta, fondos, saldo, solicitar, transferencia  # noqa: F401
+
+SECRETO = 'secreto-exclusivo-de-prueba'
 
 EVENTO = dict(eventId='evt_01', tipo='TRANSFERENCIA_COMPLETADA', ocurridoEn='2026-10-09T21:12:30-03:00',
               transferenciaId='tr_9a8b', referencia=str(uuid4()), monto=5433, moneda='CLP')
@@ -30,3 +42,55 @@ def test_forma_invalida(contenido):
     with pytest.raises(ErrorAPI) as exc:
         eventos_transferencia.leer(contenido)
     assert (exc.value.estado, exc.value.codigo) == (400, 'VALIDACION_ESQUEMA')
+
+
+RUTA = '/api/v1/webhooks/pasarela/transferencias'
+PATH = '/webhooks/pasarela/transferencias'
+
+
+def firma(contenido, t=None):
+    t = str(int(time.time()) if t is None else t)
+    return f"t={t},v1={hmac.new(SECRETO.encode(), t.encode() + b'.' + contenido, hashlib.sha256).hexdigest()}"
+
+
+def enviar(cliente, contenido, cabecera=None):
+    return cliente.post(RUTA, content=contenido,
+                        headers={'X-Gateway-Signature': firma(contenido) if cabecera is None else cabecera})
+
+
+@pytest.mark.parametrize('cabecera', ['', 't=1,v1=' + '0' * 64, 'v1=abc'])
+def test_firma_invalida(monkeypatch, cabecera):
+    monkeypatch.setenv('SALVABOLSA_PASARELA_SECRETO', SECRETO)
+    monkeypatch.setattr(psycopg, 'connect', MagicMock(side_effect=AssertionError('No debe conectar')))
+    res = enviar(TestClient(app), cuerpo(), cabecera)
+    assert (res.status_code, res.json()['code']) == (401, 'FIRMA_INVALIDA')
+
+
+@pytest.fixture
+def evento(fondos, monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_PASARELA_SECRETO', SECRETO)
+    assert solicitar(fondos).status_code == 201
+    retiro = transferencia(fondos)
+    def mandar(**cambios):
+        datos = EVENTO | dict(eventId='evt_' + uuid4().hex, referencia=str(retiro['id']),
+                              monto=retiro['monto_clp']) | cambios
+        return enviar(fondos['pg']['cliente'], json.dumps(datos).encode())
+    return dict(fondos, retiro=retiro, mandar=mandar)
+
+
+def operacion(e):
+    return filas(e['pg'], 'SELECT * FROM salvabolsa.operaciones_pasarela WHERE transferencia_id=%s',
+                 (e['retiro']['id'],))[0]
+
+
+def test_pg_completada_confirma_el_retiro(evento):
+    e = evento
+    res = e['mandar'](transferenciaId='tr_ok')
+    validar_respuesta(res, 'post', PATH)
+    assert res.json() | {'procesadoEn': None} == dict(eventId=res.json()['eventId'], resultado='PROCESADO',
+                                                    estadoRetiro='TRANSFERIDO', procesadoEn=None)
+    assert transferencia(e)['estado'] == 'TRANSFERIDO' and saldo(e) == 0
+    assert operacion(e)['estado'] == 'CONFIRMADA' and operacion(e)['referencia_externa'] == 'tr_ok'
+    evento_guardado, = filas(e['pg'], 'SELECT * FROM salvabolsa.eventos_pasarela')
+    assert evento_guardado['estado'] == 'PROCESADO' and evento_guardado['firma_verificada']
+    assert filas(e['pg'], 'SELECT * FROM salvabolsa.notificaciones WHERE transferencia_id=%s', (e['retiro']['id'],))

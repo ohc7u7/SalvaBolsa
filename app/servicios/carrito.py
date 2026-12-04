@@ -96,6 +96,13 @@ def recalcular(conn, pedido, instante, vecino):
     estados.cambiar_pedido(conn, pedido, instante, 'EN_CARRITO' if resumen['cantidad'] else 'ANULADO', vecino=vecino)
 
 
+def comprobar_pago_en_curso(conn, pedido, instante):
+    if conn.execute("""SELECT id FROM salvabolsa.pagos WHERE pedido_id=%s
+        AND estado IN ('CREADO','PENDIENTE') AND vence_at>%s LIMIT 1""",
+        (pedido['id'], instante)).fetchone():
+        raise ErrorAPI(409, 'TRANSICION_NO_PERMITIDA', 'El pedido tiene un pago en curso.')
+
+
 def agregar(conn, vecino, datos, clave):
     vecino_existente(conn, vecino, bloquear=True)
 
@@ -115,6 +122,9 @@ def agregar(conn, vecino, datos, clave):
         for pedido in vencidos:
             estados.liberar_pedido(conn, pedido, instante, True)
         activos = [p for p in pedidos if p['vence_retencion_at'] > instante]
+        for pedido in activos:
+            if pedido['comercio_id'] == publicacion['comercio_id']:
+                comprobar_pago_en_curso(conn, pedido, instante)
         if instante >= publicacion['fin_at']:
             error(409, 'VENTA_CERRADA', 'La venta de esta publicación ya cerró', 'ventana.fin',
                   'Hora del servidor posterior al fin de la ventana', local(publicacion['fin_at']).isoformat())
@@ -201,6 +211,7 @@ def quitar(conn, vecino, item_id):
         error(409, 'TRANSICION_NO_PERMITIDA', 'El item ya no puede quitarse del carrito.',
               'itemId', 'Item quitado, pedido vencido o fuera del carrito', item_id)
     estados.comprobar_sin_pago(conn, pedido)
+    comprobar_pago_en_curso(conn, pedido, instante)
     conn.execute('UPDATE salvabolsa.detalles_pedido SET quitado_at=%s WHERE id=%s', (instante, item_id))
     estados.liberar_detalle(conn, detalle, instante, vecino=vecino)
     recalcular(conn, pedido, instante, vecino)

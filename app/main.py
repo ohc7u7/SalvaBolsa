@@ -13,6 +13,7 @@ from .rutas_vecinos import router as vecinos
 from .rutas_plantillas import router as plantillas
 from .rutas_publicaciones import router as publicaciones
 from .rutas_carrito import router as carrito
+from .rutas_pagos import router as pagos
 from .sesion import ErrorAPI, respuesta_error, esquema_invalido
 
 app = FastAPI(title="Salva Bolsa API", version="1.0.1")
@@ -32,10 +33,20 @@ def error_conexion(request: Request, exc: psycopg.OperationalError):
 
 
 app.add_exception_handler(ErrorAPI, respuesta_error)
-app.add_exception_handler(RequestValidationError, esquema_invalido)
+
+
+@app.exception_handler(RequestValidationError)
+def error_esquema(request: Request, exc: RequestValidationError):
+    # Una URI de retorno puede contener credenciales; no reflejarla en errores.
+    errores = [dict(e, input=None) if 'urlRetorno' in e.get('loc', ()) else e
+               for e in exc.errors()]
+    return esquema_invalido(request, RequestValidationError(errores))
+
+
 app.include_router(plantillas, prefix="/api/v1")
 app.include_router(publicaciones, prefix="/api/v1")
 app.include_router(carrito, prefix="/api/v1")
+app.include_router(pagos, prefix="/api/v1")
 app.include_router(vecinos, prefix="/api/v1")
 app.include_router(rescates, prefix="/api/v1")
 app.include_router(auth, prefix="/api/v1")

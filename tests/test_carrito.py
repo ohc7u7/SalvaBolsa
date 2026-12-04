@@ -376,3 +376,39 @@ def test_pg_politica_y_numero_secuencia(pg):
     assert res['pedidos'][0]['numeroPedido'] == 'P-20261203-10000'
     assert res['proximoVencimiento'] == (AHORA+timedelta(minutes=4)).isoformat()
     assert agregar(pg,pub).status_code == 422
+
+
+@pytest.mark.parametrize('estado', ['CREADO', 'PENDIENTE'])
+def test_pg_pago_en_curso_impide_editar_permite_vaciar(pg, estado):
+    pub = pg['publicar']()
+    p = agregar(pg, pub).json()['pedidos'][0]
+    with pg['conectar']() as conn:
+        conn.execute("""INSERT INTO salvabolsa.pagos
+            (pedido_id,proveedor,idempotencia,monto_clp,estado,vence_at)
+            VALUES (%s,'SIMULADOR',%s,%s,%s,%s)""",
+            (p['pedidoId'], uuid4(), p['total'], estado, AHORA + timedelta(minutes=10)))
+    antes = {t: filas(pg, f'SELECT * FROM salvabolsa.{t} ORDER BY id')
+             for t in ('pedidos', 'detalles_pedido', 'reservas', 'bolsas', 'auditoria')}
+    respuestas = [agregar(pg, pub), pg['cliente'].delete(BASE + '/items/' + p['items'][0]['itemId'],
+                                                       headers=pg['headers'])]
+    for res in respuestas:
+        assert res.status_code == 409 and res.json()['code'] == 'TRANSICION_NO_PERMITIDA'
+    assert {t: filas(pg, f'SELECT * FROM salvabolsa.{t} ORDER BY id') for t in antes} == antes
+    assert pg['cliente'].delete(BASE, headers=pg['headers']).status_code == 204
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'ANULADO'}]
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': estado}]
+    assert filas(pg, 'SELECT estado FROM salvabolsa.reservas') == [{'estado': 'LIBERADA'}]
+
+
+@pytest.mark.parametrize('estado,vigente', [('CREADO', False), ('PENDIENTE', False),
+                                         ('RECHAZADO', True), ('VENCIDO', True)])
+def test_pg_pago_sin_curso_permite_editar(pg, estado, vigente):
+    pub = pg['publicar']()
+    p = agregar(pg, pub).json()['pedidos'][0]
+    with pg['conectar']() as conn:
+        conn.execute("""INSERT INTO salvabolsa.pagos
+            (pedido_id,proveedor,idempotencia,monto_clp,estado,vence_at)
+            VALUES (%s,'SIMULADOR',%s,%s,%s,%s)""",
+            (p['pedidoId'], uuid4(), p['total'], estado, AHORA + timedelta(minutes=10 if vigente else 0)))
+    assert agregar(pg, pub).status_code == 201
+    assert pg['cliente'].delete(BASE + '/items/' + p['items'][0]['itemId'], headers=pg['headers']).status_code == 200

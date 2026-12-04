@@ -1,3 +1,4 @@
+from .correo_cuenta import enviar_seguro, solicitar_cambio_correo
 from ..esquemas.perfil import PerfilVecino, PreferenciasVecino
 from ..nucleo.conexion import conexion
 from ..nucleo.errores import ErrorAPI
@@ -26,19 +27,22 @@ def actualizar_perfil(datos, usuario):
     if datos.comuna is not None and datos.comuna not in comunas:
         raise ErrorAPI(422, "FUERA_DE_ZONA_PILOTO", "Elige Temuco o Padre Las Casas.")
 
+    envio = None
     with conexion() as conn:
         cuenta = perfiles.bloquear_cuenta(conn, usuario)
         if cuenta is None:
             raise ErrorAPI(404, "RECURSO_NO_ENCONTRADO", "No se encontró el perfil.")
 
         if datos.email and datos.email.lower() != cuenta["email"]:
-            verificar_cambio_correo(conn, usuario, datos.email.lower())
+            envio = solicitar_cambio_correo(conn, usuario, datos.email.lower())
 
         perfiles.actualizar_contacto(conn, usuario, datos.nombre, datos.telefono)
         perfiles.actualizar_ubicacion(conn, usuario, comunas.get(datos.comuna), datos.barrio)
         if datos.preferencias is not None:
             guardar_preferencias(conn, usuario, datos.preferencias)
-        return leer_perfil(conn, usuario)
+        respuesta = leer_perfil(conn, usuario)
+    enviar_seguro(envio)
+    return respuesta
 
 
 def guardar_preferencias(conn, usuario, preferencias):
@@ -49,14 +53,3 @@ def guardar_preferencias(conn, usuario, preferencias):
     perfiles.desactivar_canales(conn, usuario)
     for canal in preferencias.canales:
         perfiles.activar_canal(conn, usuario, canal)
-
-
-def verificar_cambio_correo(conn, usuario, correo):
-    ocupada = perfiles.cuenta_por_correo(conn, correo)
-    if ocupada:
-        raise ErrorAPI(409, "EMAIL_YA_REGISTRADO", "El correo ya está registrado.")
-    pendiente = perfiles.correo_pendiente(conn, usuario)
-    if pendiente and pendiente["email_destino"] == correo:
-        return
-    # El emisor compartido debe generar el enlace y entregarlo al nuevo correo.
-    raise ErrorAPI(500, "ERROR_INTERNO", "La verificación del nuevo correo no está disponible.")

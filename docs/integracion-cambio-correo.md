@@ -11,35 +11,10 @@ Un rollback revierte solicitud y auditoría. Enviar únicamente al salir con éx
 del contexto de conexión. No se requiere una clave de idempotencia: cada solicitud
 invalida el enlace anterior, según el contrato.
 
-En `rutas_vecinos.py`, Orlando puede reemplazar el cuerpo de
-`verificar_cambio_correo` (incluido su final provisional) por:
-
-```python
-from .servicios.correo_cuenta import enviar_seguro, solicitar_cambio_correo
-
-def verificar_cambio_correo(conn, usuario, correo):
-    return solicitar_cambio_correo(conn, usuario, correo)
-```
-
-En `actualizar_perfil`, inicializar `envio = None` antes del `with` y capturar
-el retorno de la solicitud. Si se desea rechazar explícitamente el correo actual,
-llamar también cuando coincide; el servicio devuelve 400:
-
-```python
-envio = None
-with psycopg.connect(row_factory=dict_row) as conn:
-    # Mantener la lectura y el bloqueo actuales de la cuenta.
-    if datos.email is not None:
-        envio = verificar_cambio_correo(conn, usuario, datos.email)
-    # Mantener las actualizaciones actuales del perfil y sus preferencias.
-    respuesta = leer_perfil(conn, usuario)
-enviar_seguro(envio)
-return respuesta
-```
-
-El ejemplo sustituye el `return leer_perfil(...)` dentro del `with` por una
-respuesta local y envío posterior al commit. `enviar_seguro` maneja fallos del transporte
-sin registrar secretos; el usuario puede reenviar si falla el envío.
+El PATCH de `/api/v1/vecinos/me` solicita el cambio si el nuevo correo difiere del actual.
+El servicio de perfil actualiza el resto de los campos en la misma transacción y devuelve
+el correo vigente y el pendiente. Una vez confirmado el commit, entrega el enlace a
+`enviar_seguro`. Si falla el transporte, la cuenta puede solicitar el reenvío.
 
 Las rutas existentes de confirmar y reenviar ya llaman al servicio ampliado.
 Confirmar devuelve CuentaRegistrada con el nuevo correo; conserva ACTIVA, fallos

@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, AwareDatetime, Field, StrictBool, StrictInt
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from .publicaciones import Esquema
 from .texto import sin_caracter_nulo
@@ -74,3 +74,22 @@ class ErrorResponse(Esquema):
     details: list[ErrorDetail]
     timestamp: AwareDatetime
     traceId: str | None = None
+
+
+class WebhookEventoTransferencia(BaseModel):
+    model_config = ConfigDict(extra='ignore', strict=True)
+    eventId: Annotated[str, Field(min_length=1, max_length=150), AfterValidator(sin_caracter_nulo)]
+    tipo: Literal['TRANSFERENCIA_COMPLETADA', 'TRANSFERENCIA_FALLIDA']
+    ocurridoEn: AwareDatetime
+    transferenciaId: Annotated[str, Field(min_length=1, max_length=150), AfterValidator(sin_caracter_nulo)]
+    referencia: UUID
+    monto: StrictInt = Field(ge=1)
+    moneda: Literal['CLP']
+    motivoFallo: Annotated[str | None, AfterValidator(sin_caracter_nulo)] = None
+
+
+class WebhookTransferenciaAck(BaseModel):
+    eventId: str
+    resultado: Literal['PROCESADO', 'DUPLICADO_IGNORADO']
+    estadoRetiro: EstadoRetiroFondos
+    procesadoEn: AwareDatetime

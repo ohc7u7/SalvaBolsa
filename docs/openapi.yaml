@@ -4150,7 +4150,9 @@ components:
         total:
           $ref: '#/components/schemas/Monto'
         ventana:
-          $ref: '#/components/schemas/VentanaRetiro'
+          description: "En pedidos pagados (listarMisRescates y obtenerPedidoVecino), ventana es el tramo común de sus bolsas: inicio más tardío y fin más temprano. Si no se cruzan, fin y limiteRetiro son el menor límite de retiro validado por el carrito, sin añadir otra tolerancia. No aplica al carrito."
+          allOf:
+            - $ref: '#/components/schemas/VentanaRetiro'
         retencionExpiraEn:
           type: string
           format: date-time

@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
-from app.esquemas_credencial import CredencialRetiro
+from app.esquemas.credencial import CredencialRetiro
 from app.main import app
 from app.servicios import auditoria, credenciales as servicio, reloj
 from app.nucleo.errores import ErrorAPI

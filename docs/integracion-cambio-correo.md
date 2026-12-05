@@ -12,7 +12,7 @@ del contexto de conexión. No se requiere una clave de idempotencia: cada solici
 invalida el enlace anterior, según el contrato.
 
 El PATCH de `/api/v1/vecinos/me` solicita el cambio si el nuevo correo difiere del actual.
-El servicio de perfil actualiza el resto de los campos en la misma transacción y devuelve
+En `app/servicios/usuarios_comercios.py`, el servicio de perfil actualiza el resto de los campos en la misma transacción y devuelve
 el correo vigente y el pendiente. Una vez confirmado el commit, entrega el enlace a
 `enviar_seguro`. Si falla el transporte, la cuenta puede solicitar el reenvío.
 

@@ -3,8 +3,8 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, StrictBool, StrictInt
 
-from .esquemas_carrito import ComercioResumen, ItemPedido
-from .esquemas_publicacion import Esquema, VentanaRetiro
+from .carrito import ComercioResumen, ItemPedido
+from .publicaciones import Esquema, VentanaRetiro
 
 
 class CredencialRetiro(Esquema):

@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
-from .esquemas.texto import nombre_con_contenido, sin_caracter_nulo
+from .texto import nombre_con_contenido, sin_caracter_nulo
 
 
 class LoginRequest(BaseModel):

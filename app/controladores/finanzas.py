@@ -5,9 +5,9 @@ import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from psycopg.rows import dict_row
 
-from .esquemas_finanzas import ErrorResponse, PaginaRetirosFondos, RetiroFondos, SolicitudRetiroFondosRequest
-from .servicios import idempotencia, retiros_fondos
-from .nucleo.sesion import comercio_actual
+from ..esquemas.finanzas import ErrorResponse, PaginaRetirosFondos, RetiroFondos, SolicitudRetiroFondosRequest
+from ..servicios import idempotencia, retiros_fondos
+from ..nucleo.sesion import comercio_actual
 
 ERRORES = {codigo: {'model': ErrorResponse, 'description': descripcion} for codigo, descripcion in {
     400: 'Error de validación de esquema (tipos, formatos, campos requeridos).',

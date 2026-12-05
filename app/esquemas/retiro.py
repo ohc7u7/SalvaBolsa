@@ -3,8 +3,8 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, StrictInt
 
-from .esquemas_carrito import ItemPedido
-from .esquemas_publicacion import Esquema, Monto, VentanaRetiro
+from .carrito import ItemPedido
+from .publicaciones import Esquema, Monto, VentanaRetiro
 
 
 class ValidacionPorQR(Esquema):

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from psycopg.errors import LockNotAvailable
 
-from app.esquemas_retiro import EntregaConfirmada, VerificacionRetiro
+from app.esquemas.retiro import EntregaConfirmada, VerificacionRetiro
 from app.nucleo.errores import ErrorAPI
 from . import auditoria, carrito, credenciales, estados, idempotencia, movimientos, reloj
 

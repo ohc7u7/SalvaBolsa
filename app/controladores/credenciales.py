@@ -4,9 +4,9 @@ import psycopg
 from fastapi import APIRouter, Depends, Response
 from psycopg.rows import dict_row
 
-from .esquemas_credencial import CredencialRetiro
-from .servicios import credenciales
-from .nucleo.sesion import vecino_actual
+from ..esquemas.credencial import CredencialRetiro
+from ..servicios import credenciales
+from ..nucleo.sesion import vecino_actual
 
 router = APIRouter(prefix='/vecinos/me/pedidos', tags=['Retiros'])
 

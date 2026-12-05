@@ -11,7 +11,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from app import rutas_internas
+from app.controladores import internas as rutas_internas
 from app.integraciones import pasarela
 from app.jobs import planificador
 from app.main import app

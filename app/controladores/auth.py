@@ -1,14 +1,14 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, Response
 
-from .esquemas_auth import LoginRequest, RefreshRequest, TokenResponse
-from .esquemas_auth import RestablecerPasswordRequest
-from .nucleo.errores import ErrorAPI
-from .nucleo.sesion import sesion_verificada, sesion_opcional as autorizacion_opcional
-from .servicios import sesiones
-from .servicios import registro, correo_cuenta
-from .servicios import registro_comercio
-from .esquemas_auth import RegistroComercioRequest, ComercioRegistrado
-from .esquemas_auth import (RegistroVecinoRequest, TokenEnlaceRequest, EmailRequest,
+from ..esquemas.auth import LoginRequest, RefreshRequest, TokenResponse
+from ..esquemas.auth import RestablecerPasswordRequest
+from ..nucleo.errores import ErrorAPI
+from ..nucleo.sesion import sesion_verificada, sesion_opcional as autorizacion_opcional
+from ..servicios import sesiones
+from ..servicios import registro, correo_cuenta
+from ..servicios import registro_comercio
+from ..esquemas.auth import RegistroComercioRequest, ComercioRegistrado
+from ..esquemas.auth import (RegistroVecinoRequest, TokenEnlaceRequest, EmailRequest,
                             CuentaRegistrada, MensajeGenerico)
 
 

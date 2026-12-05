@@ -1,9 +1,10 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StrictBool, StrictInt
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from .esquemas_publicacion import Esquema
+from .publicaciones import Esquema
+from .texto import sin_caracter_nulo
 
 EstadoRetiroFondos = Literal['EN_TRANSFERENCIA', 'TRANSFERIDO', 'FALLIDO_REVERTIDO']
 
@@ -12,10 +13,23 @@ class SolicitudRetiroFondosRequest(Esquema):
     confirmado: StrictBool
 
 
+TipoCuentaBancaria = Literal['CORRIENTE', 'VISTA', 'AHORRO', 'CUENTA_RUT']
+TextoCuenta = Annotated[str, Field(strict=True, min_length=1, max_length=100, pattern=r'\S'),
+                        AfterValidator(sin_caracter_nulo)]
+
+
+class CuentaAbonoRequest(Esquema):
+    titular: TextoCuenta
+    rutTitular: Annotated[str, Field(strict=True, pattern=r'^\d{7,8}-[\dkK]$')]
+    banco: TextoCuenta
+    tipoCuenta: TipoCuentaBancaria
+    numeroCuenta: Annotated[str, Field(strict=True, pattern=r'^\d{6,20}$')]
+
+
 class CuentaAbonoEnmascarada(Esquema):
     titular: str
     banco: str
-    tipoCuenta: Literal['CORRIENTE', 'VISTA', 'AHORRO', 'CUENTA_RUT']
+    tipoCuenta: TipoCuentaBancaria
     numeroEnmascarado: str
 
 
@@ -60,3 +74,22 @@ class ErrorResponse(Esquema):
     details: list[ErrorDetail]
     timestamp: AwareDatetime
     traceId: str | None = None
+
+
+class WebhookEventoTransferencia(BaseModel):
+    model_config = ConfigDict(extra='ignore', strict=True)
+    eventId: Annotated[str, Field(min_length=1, max_length=150), AfterValidator(sin_caracter_nulo)]
+    tipo: Literal['TRANSFERENCIA_COMPLETADA', 'TRANSFERENCIA_FALLIDA']
+    ocurridoEn: AwareDatetime
+    transferenciaId: Annotated[str, Field(min_length=1, max_length=150), AfterValidator(sin_caracter_nulo)]
+    referencia: UUID
+    monto: StrictInt = Field(ge=1)
+    moneda: Literal['CLP']
+    motivoFallo: Annotated[str | None, AfterValidator(sin_caracter_nulo)] = None
+
+
+class WebhookTransferenciaAck(BaseModel):
+    eventId: str
+    resultado: Literal['PROCESADO', 'DUPLICADO_IGNORADO']
+    estadoRetiro: EstadoRetiroFondos
+    procesadoEn: AwareDatetime

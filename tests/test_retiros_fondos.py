@@ -10,7 +10,8 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app import esquemas_finanzas, rutas_finanzas
+from app.controladores import finanzas as rutas_finanzas
+from app.esquemas import finanzas as esquemas_finanzas
 from app.integraciones import pasarela
 from app.jobs import planificador
 from app.main import app

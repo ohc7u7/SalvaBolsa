@@ -5,7 +5,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.esquemas_pago import SesionPago
+from app.esquemas.pago import SesionPago
 from app.integraciones import pasarela
 from app.nucleo.errores import ErrorAPI
 from app.servicios.compras_pagos import ESTADO_API

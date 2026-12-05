@@ -109,4 +109,6 @@ foreach ($tipo in 'vecino','comercio') {
 Remove-Variable clave, segura, token, sesion, respuesta
 ```
 
+Un comercio recién registrado debe obtener HTTP 200 al consultar sus plantillas, aunque todavía no haya creado ninguna. Para crear la primera desde Flutter, consulta la [integración de plantillas](integracion-plantillas.md).
+
 Detén la API con **Ctrl+C** en la primera terminal para cerrar también el planificador.

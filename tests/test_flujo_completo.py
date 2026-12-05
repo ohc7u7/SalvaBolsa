@@ -299,7 +299,7 @@ def test_inventario_accesos_identificadores():
     from app.main import app
     # Los retiros usan su escenario de cuenta cifrada y prueban acceso ajeno con 404.
     assert {(m, p) for m, p in operaciones(app.openapi(), '/api/v1') if '{' in p} == {
-        (m, p) for m, p, _, _ in ACCESOS} | ACCESOS_RETIROS_FONDOS
+        (m, p) for m, p, _, _ in ACCESOS} | ACCESOS_RETIROS_FONDOS | {('get', '/publicaciones/{publicacionId}')}
 
 
 @pytest.mark.parametrize('metodo,path,cuerpo,rol', ACCESOS)
@@ -334,3 +334,39 @@ def test_accesos_cruzados(flujo, metodo, path, cuerpo, rol):
     ]:
         f.http(metodo, path.format(**identificadores), esperado, idem(headers), contrato=path, json=cuerpo)
     f.contrato()
+
+
+def test_detalle_publico_de_la_bolsa(flujo):
+    _, comercio = flujo.comercio()
+    _, vecino = flujo.vecino()
+    _, publicacion = flujo.publicar(comercio, cantidad=1)
+    contrato = '/publicaciones/{publicacionId}'
+    ruta = '/publicaciones/' + publicacion
+
+    def consultar(**kwargs):
+        return flujo.http('get', ruta, contrato=contrato, **kwargs)
+
+    oferta = consultar()
+    assert 'distanciaMetros' not in oferta
+    assert oferta['agregable'] and oferta['bolsasDisponibles'] == 1
+    assert (oferta['ahorroMinimo'], oferta['descuentoPorcentaje']) == (6510, 69)
+    assert oferta['alergenos'] == PLANTILLA['alergenos']
+    assert oferta['descripcionContenido'] == PLANTILLA['descripcionContenido']
+    assert '30 %' in oferta['avisos']['reglaNoRetiro']
+    assert '70 %' in oferta['avisos']['reglaNoRetiro']
+    ubicacion = oferta['comercio']['ubicacion']
+    assert consultar(headers=vecino, params=ubicacion)['distanciaMetros'] == 0
+    assert consultar(headers=vecino)['distanciaMetros'] == consultar(params={'comuna': VECINO['comuna']})['distanciaMetros']
+    assert consultar(estado=400, params={'lat': ubicacion['lat']})['code'] == 'VALIDACION_ESQUEMA'
+    assert consultar(estado=401, headers={'Authorization': 'Bearer invalido'})['code'] == 'CREDENCIALES_INVALIDAS'
+    for identificador, estado in [('incorrecto', 400), (str(uuid4()), 404)]:
+        flujo.http('get', '/publicaciones/' + identificador, estado, contrato=contrato)
+
+    flujo.agregar(publicacion, vecino)
+    agotada = consultar()
+    assert agotada['bolsasDisponibles'] == 0 and not agotada['agregable']
+    _, otra = flujo.publicar(comercio)
+    flujo.tiempo = AHORA.replace(hour=20)
+    vencida = flujo.http('get', '/publicaciones/' + otra, contrato=contrato)
+    assert vencida['bolsasDisponibles'] == 0 and not vencida['agregable']
+    flujo.contrato()

@@ -11,12 +11,6 @@ from app.main import app
 
 CONTRATO = yaml.safe_load((Path(__file__).resolve().parents[1] / 'docs/openapi.yaml').read_text(encoding='utf-8'))
 METODOS = {'get', 'post', 'put', 'patch', 'delete', 'head', 'options'}
-# El módulo de detalle público existe, pero main no publica esa operación.
-PENDIENTES = {
-    ('get', '/publicaciones/{publicacionId}'): 'Detalle público no incluido en main',
-}
-
-
 # Valores publicados y contractuales exactos: retirar o actualizar la excepción
 # requiere revisar cualquier cambio, incluso cuando se resuelva la diferencia.
 DIFERENCIAS_PARAMETROS = {
@@ -53,9 +47,7 @@ def operaciones(documento, prefijo=''):
 def test_inventario_explicito():
     publicadas = operaciones(app.openapi(), '/api/v1')
     previstas = operaciones(CONTRATO)
-    assert set(publicadas) <= set(previstas)
-    assert set(previstas) - set(publicadas) == set(PENDIENTES)
-    assert all(PENDIENTES.values())
+    assert set(publicadas) == set(previstas)
 
 
 def parametros(documento, path, metodo):

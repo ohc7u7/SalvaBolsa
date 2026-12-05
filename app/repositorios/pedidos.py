@@ -42,7 +42,7 @@ def movimientos_de_pagina(conn, vecino, ids):
         return {}, {}, {}
     filtro = (vecino, ids)
     detalles = conn.execute("""
-        SELECT d.*, pub.nombre, pub.fin_at, cat.nombre AS categoria, r.bolsa_id,
+        SELECT d.*, pub.nombre, pub.inicio_at, pub.fin_at, cat.nombre AS categoria, r.bolsa_id,
                r.estado AS reserva_estado, r.vence_at, r.cerrada_at
         FROM salvabolsa.pedidos p JOIN salvabolsa.detalles_pedido d ON d.pedido_id=p.id
         JOIN salvabolsa.publicaciones pub ON pub.id=d.publicacion_id

@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from ..esquemas.categorias import CODIGO_POR_CATEGORIA
 from ..nucleo.conexion import conexion, lectura_consistente
 from ..nucleo.errores import ErrorAPI
@@ -72,15 +74,23 @@ def presentar_pedido(p, detalles, pagos, devoluciones):
     activos = [d for d in detalles if d["quitado_at"] is None]
     if estado == "ANULADA" and not activos:
         activos = sorted(detalles, key=lambda d: (d["quitado_at"], d["id"]), reverse=True)[:3]
-    fines = {d["fin_at"] for d in activos}
-    if len(fines) != 1:
+    if estado == "CONFIRMADA":
+        activos = [d for d in activos if d["reserva_estado"] != "LIBERADA"]
+    # Cuando ya no quedan bolsas, los detalles históricos conservan la ventana.
+    horarios = activos or detalles
+    if not horarios:
         raise sin_representacion()
+    inicio = max(d.get("inicio_at", p["inicio_retiro_at"]) for d in horarios)
+    fin = min(d["fin_at"] for d in horarios)
+    limite = min(fin + timedelta(minutes=15), p["limite_retiro_at"], p["cierre_at"])
+    if fin <= inicio:
+        fin = limite
     datos = dict(pedidoId=p["id"], numeroPedido=p["numero"], estado=estado, insignia=INSIGNIAS[estado],
                  comercio=dict(comercioId=p["comercio_id"], nombreComercial=p["nombre_comercio"],
                                direccion=p["direccion_retiro_snapshot"],
                                comuna={"Temuco": "TEMUCO", "Padre Las Casas": "PADRE_LAS_CASAS"}[p["comuna"]]),
                  items=[item_pedido(d, estado) for d in activos], total=p["total_clp"],
-                 ventana=dict(inicio=p["inicio_retiro_at"], fin=fines.pop(), limiteRetiro=p["limite_retiro_at"],
+                 ventana=dict(inicio=inicio, fin=fin, limiteRetiro=limite,
                               corteCierre=p["cierre_at"]),
                  credencialDisponible=estado == "CONFIRMADA", reembolsos=[reembolso_api(r) for r in devoluciones],
                  creadoEn=p["creado_at"], actualizadoEn=p["actualizado_at"])

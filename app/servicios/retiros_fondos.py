@@ -6,7 +6,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 
-from app.esquemas.finanzas import RetiroFondos
+from app.esquemas.finanzas import RetiroFondos, UMBRAL_MINIMO_CLP
 from app.integraciones import pasarela
 from app.repositorios import retiros_fondos as repo
 from app.nucleo.errores import ErrorAPI
@@ -55,6 +55,11 @@ def listar(conn, comercio_id, page, size):
                 meta=dict(page=page, size=size, totalItems=total, totalPages=(total + size - 1) // size))
 
 
+def umbral_retiro(conn, instante):
+    configurado = repo.umbral_vigente(conn, instante)
+    return max(UMBRAL_MINIMO_CLP, configurado or 0)
+
+
 def solicitar(conn, comercio_id, datos, clave):
     # Serializa solicitudes de claves distintas antes de observar el saldo.
     comercio = comercio_existente(conn, comercio_id, bloquear=True)
@@ -67,15 +72,17 @@ def solicitar(conn, comercio_id, datos, clave):
             raise ErrorAPI(409, 'RETIRO_FONDOS_EN_CURSO', 'Ya tienes un retiro de fondos en curso',
                 [dict(campo='retiroFondosId', motivo='Estado EN_TRANSFERENCIA', valor=str(curso['id']))])
         monto = movimientos.saldo_disponible(conn, comercio_id)
-        if monto < 5000:
-            raise ErrorAPI(422, 'SALDO_INSUFICIENTE', 'Necesitas al menos $5.000 disponibles para retirar fondos',
-                [dict(campo='saldoDisponible', motivo='Umbral mínimo 5000 CLP', valor=str(monto))])
+        instante = reloj.ahora(conn)
+        umbral = umbral_retiro(conn, instante)
+        if monto < umbral:
+            minimo = f"{umbral:,}".replace(",", ".")
+            raise ErrorAPI(422, 'SALDO_INSUFICIENTE', f'Necesitas al menos ${minimo} disponibles para retirar fondos',
+                [dict(campo='saldoDisponible', motivo=f'Umbral mínimo {umbral} CLP', valor=str(monto))])
         cuenta = repo.cuenta_activa(conn, comercio_id)
         if cuenta is None:
             raise ErrorAPI(422, 'SIN_CUENTA_ABONO', 'Registra una cuenta de abono en Perfil del local',
                 [dict(campo='cuentaAbono', motivo='No registrada', valor='')])
         cuentas_abono.enmascarada(cuenta)
-        instante = reloj.ahora(conn)
         # La identidad económica sobrevive a la caducidad de la clave HTTP.
         fila = repo.crear(conn, comercio_id, cuenta['id'], monto, uuid4(), instante)
         auditar(conn, 'transferencias', fila['id'], None, 'EN_TRANSFERENCIA', 'COMERCIO')

@@ -3,10 +3,11 @@ from uuid import UUID
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from .publicaciones import Esquema
+from .publicaciones import Esquema, VentanaRetiro
 from .texto import sin_caracter_nulo
 
 EstadoRetiroFondos = Literal['EN_TRANSFERENCIA', 'TRANSFERIDO', 'FALLIDO_REVERTIDO']
+UMBRAL_MINIMO_CLP = 5000
 
 
 class SolicitudRetiroFondosRequest(Esquema):
@@ -41,7 +42,7 @@ class IntentoTransferencia(Esquema):
 
 class RetiroFondos(Esquema):
     retiroFondosId: UUID
-    monto: Annotated[StrictInt, Field(ge=5000, json_schema_extra={'format': 'int64'})]
+    monto: Annotated[StrictInt, Field(ge=UMBRAL_MINIMO_CLP, json_schema_extra={'format': 'int64'})]
     estado: EstadoRetiroFondos
     cuentaDestino: CuentaAbonoEnmascarada
     solicitadoEn: AwareDatetime
@@ -74,6 +75,77 @@ class ErrorResponse(Esquema):
     details: list[ErrorDetail]
     timestamp: AwareDatetime
     traceId: str | None = None
+
+
+RESPUESTAS_ERROR = {codigo: {'model': ErrorResponse, 'description': descripcion} for codigo, descripcion in {
+    400: 'Error de validación de esquema (tipos, formatos, campos requeridos).',
+    401: 'No autenticado, token inválido o expirado, o credencial de servicio inválida.',
+    403: 'Permisos insuficientes.', 404: 'Recurso no encontrado.',
+    409: 'Conflicto con el estado actual del recurso.',
+    422: 'La solicitud incumple una regla de negocio.', 500: 'Error interno del servidor.',
+}.items()}
+
+Entero32 = Annotated[StrictInt, Field(json_schema_extra={'format': 'int32'})]
+Entero64 = Annotated[StrictInt, Field(json_schema_extra={'format': 'int64'})]
+TipoMovimiento = Literal['VENTA', 'LIBERACION', 'COMPENSACION_NO_RETIRO',
+                         'TRANSFERENCIA', 'REVERSA_TRANSFERENCIA']
+EstadoFondos = Literal['EN_CUSTODIA', 'DISPONIBLE', 'EN_TRANSFERENCIA', 'TRANSFERIDO', 'REEMBOLSADO']
+
+
+class PedidoPendienteRetiro(Esquema):
+    pedidoId: UUID
+    numeroPedido: str
+    vecinoNombre: str
+    cantidadBolsas: Entero32
+    total: Annotated[Entero64, Field(ge=0)]
+    ventana: VentanaRetiro
+
+
+class RetirosValidados(Esquema):
+    cantidad: Entero32
+    montoLiberado: Entero64
+
+
+class CompensacionesNoRetiro(RetirosValidados):
+    montoPedidos: Entero64
+
+
+class ResumenSemanal(Esquema):
+    semanaInicio: AwareDatetime
+    semanaFin: AwareDatetime
+    ingresosBrutosLiberados: Entero64
+    retirosValidados: RetirosValidados
+    compensacionesNoRetiro: CompensacionesNoRetiro
+    bolsasVendidas: Entero32
+    bolsasRetiradas: Entero32
+    bolsasNoRetiradas: Entero32
+    retirosPendientesHoy: list[PedidoPendienteRetiro]
+
+
+class Saldo(Esquema):
+    enCustodia: Entero64
+    disponible: Entero64
+    enTransferencia: Entero64
+    totalTransferido: Entero64
+    umbralRetiro: Entero64
+    retiroHabilitado: StrictBool
+    cuentaAbono: CuentaAbonoEnmascarada | None = None
+
+
+class Movimiento(Esquema):
+    movimientoId: UUID
+    fecha: AwareDatetime
+    tipo: TipoMovimiento
+    pedidoId: UUID | None = None
+    numeroPedido: str | None = None
+    retiroFondosId: UUID | None = None
+    monto: Entero64
+    estadoFondos: EstadoFondos
+
+
+class PaginaMovimientos(Esquema):
+    items: list[Movimiento]
+    meta: PageMeta
 
 
 class WebhookEventoTransferencia(BaseModel):

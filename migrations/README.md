@@ -17,8 +17,8 @@ La migración es transaccional. Si ya existen plantillas se detiene para que
 el equipo acuerde cómo recuperar las fechas históricas. PostgreSQL gestiona las
 marcas de tiempo: los clientes omiten ambas al crear y las reciben al leer.
 
-Para verificar en el entorno local Windows, cargar entorno.ps1, establecer
-SALVA_TEST_POSTGRES=1 y ejecutar python -m pytest con el entorno virtual activo.
+Para verificar la migración, usa la base exclusiva de pruebas y los comandos de la
+[guía de instalación](../docs/instalacion.md#pruebas).
 La prueba de integración revierte los registros de prueba al finalizar.
 
 ## 002: Idempotencia

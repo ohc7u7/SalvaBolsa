@@ -43,8 +43,6 @@ foreach ($archivo in @(
 
 Si se restaura una copia, comprobar qué migraciones contiene antes de aplicar las pendientes. [Detalle de las migraciones](../migrations/README.md).
 
-En Windows, si el equipo ya dispone del entorno portátil con `app.pgpass`, se puede cargar con `. .\entorno.ps1 -DirectorioPostgres $carpeta`. El script usa el puerto 55432 y la base y rol `salvabolsa`. Acepta `SALVABOLSA_POSTGRES_DIR` para elegir la carpeta por defecto y `-SoloConexion` cuando el servidor ya está levantado.
-
 ## Iniciar la API
 
 La API firma los tokens RS256 con `SALVABOLSA_JWT_PRIVATE_KEY` y verifica su firma con `SALVABOLSA_JWT_PUBLIC_KEY`. Ambas variables contienen el PEM completo. Para preparar las claves de desarrollo, desde la raíz del repositorio:
@@ -59,7 +57,7 @@ Ejecutar en la terminal que iniciará la API las asignaciones PowerShell que imp
 
 | Variable | Uso |
 | --- | --- |
-| `SALVABOLSA_WEB_URL` | URL base de la web para los enlaces. Por defecto, `http://localhost:5173`. |
+| `SALVABOLSA_WEB_URL` | URL pública que la API utiliza para construir los enlaces del correo. |
 | `SALVABOLSA_SMTP_HOST` | Servidor SMTP para enviar los mensajes. |
 | `SALVABOLSA_SMTP_PORT` | Puerto SMTP. Por defecto, `587`. |
 | `SALVABOLSA_SMTP_TLS` | STARTTLS está activo por defecto. El valor `0` lo desactiva. |
@@ -67,24 +65,21 @@ Ejecutar en la terminal que iniciará la API las asignaciones PowerShell que imp
 | `SALVABOLSA_SMTP_FROM` | Dirección del remitente. Si se omite, se usa `SALVABOLSA_SMTP_USER`. |
 | `SALVABOLSA_CORREO_CONSOLA` | Con valor `1` y sin host SMTP, muestra el mensaje y su enlace en la consola local. |
 
-Para probar el registro en desarrollo con correo de consola:
-
-```powershell
-$env:SALVABOLSA_WEB_URL = 'http://localhost:5173'
-$env:SALVABOLSA_CORREO_CONSOLA = '1'
-```
-
 ### Arranque
 
-Para la web, `SALVABOLSA_WEB_ORIGINS` admite orígenes separados por comas. Los valores de desarrollo predeterminados son `http://localhost:5173` y `http://127.0.0.1:5173`.
+Configura `SALVABOLSA_WEB_ORIGINS` con los orígenes que admite CORS, separados por comas. En desarrollo, `SALVABOLSA_GEOCODIFICACION=simulador` y `SALVABOLSA_PASARELA=simulador` seleccionan las integraciones simuladas.
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Abrir `http://127.0.0.1:8000/docs`. Para un móvil físico en la red de desarrollo, iniciar con `--host 0.0.0.0` y usar la IP del PC desde el cliente.
+La documentación interactiva de la API está en `/docs`.
 
-La [guía para Flutter web](web-local.md) incluye el planificador, la configuración local y el alta de cuentas de prueba.
+En otra terminal con las mismas variables de conexión, claves e integraciones, inicia el planificador desde la raíz del repositorio:
+
+    .\.venv\Scripts\python.exe -m app.jobs.planificador
+
+Cada diez segundos revisa retenciones, bolsas, liquidaciones, reembolsos y transferencias. Un bloqueo de sesión en PostgreSQL permite que una sola instancia ejecute estas tareas. Las llamadas HTTP manuales a los procesos internos requieren `X-Scheduler-Key` con el valor de `SALVABOLSA_SCHEDULER_KEY`.
 
 ## Pruebas
 

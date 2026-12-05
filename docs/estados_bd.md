@@ -51,7 +51,7 @@ adaptadores actuales. Una equivalencia del contrato no implica que la ruta esté
 | validaciones_retiro.metodo | QR, CODIGO_RESPALDO | Iguales |
 | validaciones_retiro.resultado | VALIDA, RECHAZADA, CONFIRMADA | Sin equivalente enumerado |
 | liquidaciones.tipo | RETIRO, NO_RETIRO | Sin equivalente directo |
-| reembolsos.motivo | PAGO_TARDIO, NO_RETIRO, COBRO_DUPLICADO | PAGO_TARDIO_100, NO_RETIRO_30, COBRO_DUPLICADO_100; el adaptador actual del historial solo traduce los dos primeros |
+| reembolsos.motivo | PAGO_TARDIO, NO_RETIRO, COBRO_DUPLICADO | PAGO_TARDIO_100, NO_RETIRO_30, COBRO_DUPLICADO_100 |
 | reembolsos.estado | PENDIENTE, ENVIADO, REINTENTANDO, CONFIRMADO, FALLIDO | PENDIENTE/ENVIADO → SOLICITADO; CONFIRMADO → COMPLETADO; restantes iguales |
 | transferencias.estado | EN_TRANSFERENCIA, TRANSFERIDO, FALLIDO_REVERTIDO | Iguales |
 | movimientos_financieros.origen / destino | EXTERNO, EN_CUSTODIA, DISPONIBLE, EN_TRANSFERENCIA, TRANSFERIDO, REEMBOLSADO | EXTERNO sin equivalente; restantes iguales a los estados de fondos |

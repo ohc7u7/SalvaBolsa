@@ -147,8 +147,7 @@ def test_reserva_vencida_en_lista_y_detalle(lectura, firmar, estado, segundos, e
     assert respuesta.json()["items"][0]["estadoBolsa"] == esperado
 
 
-CASOS_PENDIENTES = ["sin_bolsas_activas", "reserva_liberada", "ventanas_distintas",
-                    "cobro_duplicado", "devolucion_sin_intentos"]
+CASOS_PENDIENTES = ["sin_bolsas_activas", "reserva_liberada", "ventanas_distintas"]
 
 
 def preparar_caso(lectura, caso):
@@ -205,3 +204,18 @@ def test_postgres_detalle_igual_a_lista(pedidos, firmar, estado):
 def test_operation_id():
     operacion = app.openapi()["paths"][URL + "/{pedidoId}"]["get"]
     assert operacion["operationId"] == "obtenerPedidoVecino"
+
+
+@pytest.mark.parametrize("caso,motivo,intentos", [
+    ("cobro_duplicado", "COBRO_DUPLICADO_100", 1),
+    ("devolucion_sin_intentos", "PAGO_TARDIO_100", 0),
+])
+def test_reembolso_en_lista_y_detalle(lectura, firmar, caso, motivo, intentos):
+    preparar_caso(lectura, caso)
+    respuesta = comparar(lectura, firmar)
+    assert respuesta.status_code == 200
+    devolucion = respuesta.json()["reembolsos"][0]
+    assert (devolucion["motivo"], devolucion["intentos"]) == (motivo, intentos)
+    if not intentos:
+        assert devolucion["estado"] == "SOLICITADO"
+        assert "completadoEn" not in devolucion

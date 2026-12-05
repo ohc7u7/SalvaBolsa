@@ -78,12 +78,6 @@ class Flujo:
         assert len(coincidencias) == 1 and coincidencias[0]['estado'] == estado
         return detalle
 
-    def historial_pendiente(self, pedido, headers):
-        # Ambos endpoints comparten la representación pendiente de vista_pedido.
-        self.http('get', '/vecinos/me/pedidos/' + pedido['pedidoId'], 500, headers,
-                  contrato='/vecinos/me/pedidos/{pedidoId}')
-        self.http('get', '/vecinos/me/pedidos', 500, headers)
-
     def pagar(self, pedido, headers):
         pago = self.http('post', '/vecinos/me/pedidos/' + pedido['pedidoId'] + '/pago', 201,
                          idem(headers), contrato='/vecinos/me/pedidos/{pedidoId}/pago', json=PAGO)
@@ -223,7 +217,9 @@ def test_flujo_http(flujo, final):
             assert cierre['totalCompensado'] == 2093 and cierre['totalReembolsado'] == 897
             assert f.proceso('cierre/liquidar-no-retiro')['liquidaciones'] == []
             vecino = f.login(cuenta)
-            f.historial_pendiente(pedido, vecino)
+            pendiente = f.historial(pedido, vecino, 'EXPIRADA_NO_SHOW')['reembolsos'][0]
+            assert (pendiente['estado'], pendiente['intentos']) == ('SOLICITADO', 0)
+            assert 'completadoEn' not in pendiente
             # Repetir el evento aprobado activa el envío pendiente en el webhook,
             # sin invocar servicios ni fabricar referencias de la pasarela.
             f.evento(evento)
@@ -249,8 +245,7 @@ def test_flujo_http(flujo, final):
     f.contrato()
 
 
-@pytest.fixture(params=[pytest.param('no_retiro', marks=pytest.mark.xfail(
-    strict=True, reason='El contrato exige al menos un intento de reembolso')), 'retencion_vencida'])
+@pytest.fixture(params=['no_retiro', 'retencion_vencida'])
 def detalle_pendiente(flujo, request):
     f = flujo
     cuenta, vecino = f.vecino()
@@ -262,7 +257,12 @@ def detalle_pendiente(flujo, request):
         f.tiempo = AHORA.replace(hour=21)
         f.proceso('cierre/liquidar-no-retiro')
         vecino = f.login(cuenta)
-        assert filas(f.pg, 'SELECT intentos FROM salvabolsa.reembolsos') == [{'intentos': 0}]
+        assert filas(f.pg, """
+            SELECT count(i.id) AS intentos FROM salvabolsa.reembolsos r
+            LEFT JOIN salvabolsa.operaciones_pasarela o ON o.reembolso_id=r.id
+            LEFT JOIN salvabolsa.intentos_pasarela i ON i.operacion_id=o.id
+            GROUP BY r.id
+        """) == [{'intentos': 0}]
         comprobar_estados(f.pg, pedido, ('NO_RETIRADO', 'NO_RETIRADA', 'EXPIRADA'))
     else:
         f.tiempo += timedelta(minutes=10)

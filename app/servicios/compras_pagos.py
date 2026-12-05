@@ -53,10 +53,11 @@ def item_pedido(d, estado):
 
 
 def reembolso_api(r):
-    motivos = {"PAGO_TARDIO": "PAGO_TARDIO_100", "NO_RETIRO": "NO_RETIRO_30"}
+    motivos = {"PAGO_TARDIO": "PAGO_TARDIO_100", "NO_RETIRO": "NO_RETIRO_30",
+               "COBRO_DUPLICADO": "COBRO_DUPLICADO_100"}
     estados = {"PENDIENTE": "SOLICITADO", "ENVIADO": "SOLICITADO", "REINTENTANDO": "REINTENTANDO",
                "CONFIRMADO": "COMPLETADO", "FALLIDO": "FALLIDO"}
-    if r["motivo"] not in motivos or r["intentos"] < 1:
+    if r["motivo"] not in motivos or r["intentos"] < 0:
         raise sin_representacion()
     datos = dict(reembolsoId=str(r["id"]), motivo=motivos[r["motivo"]], monto=r["monto_clp"],
                  estado=estados[r["estado"]], medio="MEDIO_PAGO_ORIGINAL",

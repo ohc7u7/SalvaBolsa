@@ -11,9 +11,16 @@ def en_curso(conn, comercio_id):
         WHERE comercio_id=%s AND estado='EN_TRANSFERENCIA'""", (comercio_id,)).fetchone()
 
 
-def cuenta_activa(conn, comercio_id):
-    return conn.execute('''SELECT * FROM salvabolsa.cuentas_abono
-        WHERE comercio_id=%s AND desactivada_at IS NULL FOR SHARE''', (comercio_id,)).fetchone()
+def umbral_vigente(conn, instante):
+    fila = conn.execute("""SELECT umbral_transferencia_clp FROM salvabolsa.politicas_negocio
+        WHERE vigente_desde <= %s ORDER BY vigente_desde DESC, id LIMIT 1""", (instante,)).fetchone()
+    return fila["umbral_transferencia_clp"] if fila else None
+
+
+def cuenta_activa(conn, comercio_id, *, bloquear=True):
+    consulta = '''SELECT * FROM salvabolsa.cuentas_abono
+        WHERE comercio_id=%s AND desactivada_at IS NULL'''
+    return conn.execute(consulta + (' FOR SHARE' if bloquear else ''), (comercio_id,)).fetchone()
 
 
 def cuenta(conn, identificador):

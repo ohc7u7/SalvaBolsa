@@ -65,18 +65,20 @@ def _validar(datos):
     if local.comuna not in geo.COMUNAS:
         raise _error("FUERA_DE_ZONA_PILOTO", "local.comuna",
                      "Salva Bolsa opera solo en Temuco y Padre Las Casas", local.comuna)
+    return rut_normalizado, geolocalizar(local.direccion, local.comuna, "local.direccion")
+
+
+def geolocalizar(direccion, comuna, campo):
     try:
-        ubicacion = geocodificacion.buscar(local.direccion, local.comuna)
+        ubicacion = geocodificacion.buscar(direccion, comuna)
     except geocodificacion.ErrorGeocodificacion:
         raise _interno() from None
     if ubicacion is None:
-        raise _error("DIRECCION_NO_ENCONTRADA", "local.direccion",
-                     "Sin resultados de geolocalización", local.direccion)
-    if (ubicacion.comuna not in (local.comuna, geo.comuna_bd(local.comuna))
+        raise _error("DIRECCION_NO_ENCONTRADA", campo, "Sin resultados de geolocalización", direccion)
+    if (ubicacion.comuna not in (comuna, geo.comuna_bd(comuna))
             or not geo.en_zona(ubicacion.lat, ubicacion.lng)):
-        raise _error("FUERA_DE_ZONA_PILOTO", "local.direccion",
-                     "Comuna geolocalizada fuera de zona", ubicacion.comuna)
-    return rut_normalizado, ubicacion
+        raise _error("FUERA_DE_ZONA_PILOTO", campo, "Comuna geolocalizada fuera de zona", ubicacion.comuna)
+    return ubicacion
 
 
 def _rut_repetido(valor):

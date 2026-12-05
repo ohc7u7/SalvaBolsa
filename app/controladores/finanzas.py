@@ -1,25 +1,60 @@
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from psycopg.rows import dict_row
+from pydantic import BeforeValidator
 
-from ..esquemas.finanzas import ErrorResponse, PaginaRetirosFondos, RetiroFondos, SolicitudRetiroFondosRequest
-from ..servicios import idempotencia, retiros_fondos
+from ..esquemas.finanzas import (
+    ErrorResponse, PaginaMovimientos, PaginaRetirosFondos, RESPUESTAS_ERROR, ResumenSemanal, RetiroFondos,
+    Saldo, SolicitudRetiroFondosRequest, TipoMovimiento,
+)
+from ..esquemas.publicaciones import INT32_MAX
+from ..nucleo.conexion import lectura_consistente
 from ..nucleo.sesion import comercio_actual
+from ..servicios import finanzas, idempotencia, retiros_fondos
 
-ERRORES = {codigo: {'model': ErrorResponse, 'description': descripcion} for codigo, descripcion in {
-    400: 'Error de validación de esquema (tipos, formatos, campos requeridos).',
-    401: 'No autenticado, token inválido o expirado, o credencial de servicio inválida.',
-    403: 'Permisos insuficientes.', 404: 'Recurso no encontrado.',
-    409: 'Conflicto con el estado actual del recurso.',
-    422: 'La solicitud incumple una regla de negocio.', 500: 'Error interno del servidor.',
-}.items()}
-router = APIRouter(prefix='/comercios/me/finanzas/retiros-fondos', tags=['Finanzas'], responses=ERRORES)
+router = APIRouter(prefix='/comercios/me/finanzas', tags=['Finanzas'], responses=RESPUESTAS_ERROR)
 
 
-@router.get('', operation_id='listarRetirosFondos', response_model=PaginaRetirosFondos,
+def fecha_local(valor):
+    fecha = date.fromisoformat(valor)
+    if fecha.isoformat() != valor:
+        raise ValueError("Usa el formato AAAA-MM-DD.")
+    return fecha
+
+
+FechaLocal = Annotated[date, BeforeValidator(fecha_local)]
+
+
+@router.get('/resumen-semanal', operation_id='obtenerResumenSemanal', response_model=ResumenSemanal)
+def resumen_semanal(comercio: UUID = Depends(comercio_actual), fecha: FechaLocal | None = None):
+    with lectura_consistente() as conn:
+        return finanzas.resumen_semanal(conn, comercio, fecha)
+
+
+@router.get('/saldo', operation_id='obtenerSaldo', response_model=Saldo, response_model_exclude_none=True)
+def saldo(comercio: UUID = Depends(comercio_actual)):
+    with lectura_consistente() as conn:
+        return finanzas.saldo(conn, comercio)
+
+
+@router.get('/movimientos', operation_id='listarMovimientos', response_model=PaginaMovimientos,
+            response_model_exclude_none=True)
+def listar_movimientos(
+    comercio: UUID = Depends(comercio_actual), desde: FechaLocal | None = None, hasta: FechaLocal | None = None,
+    tipo: TipoMovimiento | None = None,
+    page: Annotated[int, Query(ge=0, le=INT32_MAX, json_schema_extra=lambda s: (
+        s.pop('maximum', None), s.update(format='int32')))] = 0,
+    size: Annotated[int, Query(ge=1, le=100, json_schema_extra={'format': 'int32'})] = 20,
+):
+    with lectura_consistente() as conn:
+        return finanzas.listar_movimientos(conn, comercio, desde, hasta, tipo, page, size)
+
+
+@router.get('/retiros-fondos', operation_id='listarRetirosFondos', response_model=PaginaRetirosFondos,
             response_model_exclude_none=True)
 def listar(comercio: UUID = Depends(comercio_actual),
            page: Annotated[int, Query(ge=0, json_schema_extra={'format': 'int32'})] = 0,
@@ -36,7 +71,7 @@ def enviar(identificador):
         retiros_fondos.logger.error('No se pudo enviar un retiro de fondos.')
 
 
-@router.post('', operation_id='solicitarRetiroFondos', status_code=201, response_model=RetiroFondos,
+@router.post('/retiros-fondos', operation_id='solicitarRetiroFondos', status_code=201, response_model=RetiroFondos,
              response_model_exclude_none=True, openapi_extra=idempotencia.OPENAPI_CLAVE_OBLIGATORIA,
              responses={
                  201: {'headers': {'X-Idempotency-Replayed': {'schema': {'type': 'boolean'},
@@ -54,7 +89,7 @@ def solicitar(datos: SolicitudRetiroFondosRequest, tareas: BackgroundTasks,
     return idempotencia.a_json(respuesta)
 
 
-@router.get('/{retiroFondosId}', operation_id='obtenerRetiroFondos', response_model=RetiroFondos,
+@router.get('/retiros-fondos/{retiroFondosId}', operation_id='obtenerRetiroFondos', response_model=RetiroFondos,
             response_model_exclude_none=True)
 def obtener(retiroFondosId: UUID, comercio: UUID = Depends(comercio_actual)):
     with psycopg.connect(row_factory=dict_row, options=r'-c default_transaction_isolation=repeatable\ read') as conn:

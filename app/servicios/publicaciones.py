@@ -134,6 +134,13 @@ def conteo(fila):
     return {campo: fila[campo] for campo in ("total", *ESTADOS_BOLSA)}
 
 
+def nombre_abreviado(nombre):
+    partes = nombre.split()
+    if not partes:
+        return ""
+    return partes[0] + (" " + partes[1][0] + "." if len(partes) > 1 else "")
+
+
 def presentar(fila, instante, pedidos):
     calculo = condiciones_de_compra(fila["valor_minimo_clp"], fila["precio_clp"], fila["disponible"], fila["fin_at"], instante)
     return dict(publicacionId=fila["id"], plantilla=resumen_plantilla(fila, fila["plantilla_id"]),
@@ -161,12 +168,8 @@ def pedidos_confirmados(conn, ids, comercio):
         GROUP BY d.publicacion_id, p.id, u.id, pub.id ORDER BY p.numero, p.id
     """, (ids, comercio, comercio)).fetchall()
     for fila in filas:
-        partes = fila["nombre"].split()
-        nombre = partes[0] if partes else ""
-        if len(partes) > 1:
-            nombre += " " + partes[1][0] + "."
         resultado[fila["publicacion_id"]].append(dict(
-            pedidoId=fila["id"], numeroPedido=fila["numero"], vecinoNombre=nombre,
+            pedidoId=fila["id"], numeroPedido=fila["numero"], vecinoNombre=nombre_abreviado(fila["nombre"]),
             cantidadBolsas=fila["cantidad"], total=fila["total_clp"], estado=ESTADO_API[fila["estado"]],
             ventana=ventana_publicacion(fila)))
     return resultado

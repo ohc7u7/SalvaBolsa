@@ -260,3 +260,32 @@ def test_fecha_del_detalle_quitado_suple_el_cierre_de_la_reserva(pedidos, firmar
     res = TestClient(app).get("/api/v1/vecinos/me/pedidos", headers=firmar(vecino, rol="VECINO"))
     assert res.status_code == 200
     assert res.json()["items"][0]["items"][0]["estadoBolsa"] == esperado
+
+
+def test_paginacion_excluye_solo_el_pedido_irrepresentable(pedidos, firmar):
+    (titular, otro), agregar = pedidos
+    primero = agregar(titular, "CONFIRMADO", [1000])
+    invalido = agregar(titular, "ANULADO", [2000])
+    segundo = agregar(titular, "CONFIRMADO", [3000])
+    ajeno = agregar(otro, "CONFIRMADO", [4000])
+    with psycopg.connect() as conn:
+        # Reserva liberada sin fecha de cierre ni de retiro del carrito.
+        conn.execute("""
+            UPDATE reservas r SET estado='LIBERADA', cerrada_at=NULL
+            FROM detalles_pedido d WHERE r.detalle_id=d.id AND d.pedido_id=%s
+        """, (invalido,))
+        conn.execute("UPDATE pedidos SET creado_at=now()+interval '1 minute' WHERE id=%s", (segundo,))
+
+    cliente = TestClient(app)
+    url = "/api/v1/vecinos/me/pedidos"
+    cabecera = firmar(titular, rol="VECINO")
+    for pagina, esperados in enumerate([[str(segundo)], [str(primero)], []]):
+        respuesta = cliente.get(url, headers=cabecera, params={"page": pagina, "size": 1})
+        assert respuesta.status_code == 200
+        datos = respuesta.json()
+        assert [p["pedidoId"] for p in datos["items"]] == esperados
+        assert datos["meta"] == {"page": pagina, "size": 1, "totalItems": 2, "totalPages": 2}
+    for pedido in (primero, segundo):
+        assert cliente.get(f"{url}/{pedido}", headers=cabecera).status_code == 200
+    respuesta = cliente.get(url, headers=firmar(otro, rol="VECINO"))
+    assert [p["pedidoId"] for p in respuesta.json()["items"]] == [str(ajeno)]

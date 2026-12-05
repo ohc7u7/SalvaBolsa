@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 
 from ..esquemas.categorias import CODIGO_POR_CATEGORIA
@@ -130,15 +131,36 @@ def pagina_de_pedidos(conn, vecino, grupo, estados, pagina, tamano):
     return repositorio.pagina(conn, vecino, [ESTADOS[estado] for estado in seleccion], pagina, tamano)
 
 
-def pedidos(usuario, grupo, estado, page, size):
-    with lectura_consistente() as conn:
-        filas, total = pagina_de_pedidos(conn, usuario, grupo, estado or [], page, size)
+def pedidos_visibles(conn, usuario, grupo, estados):
+    # Cuenta y pagina solo pedidos representables en la misma lectura consistente.
+    lote = 100
+    pagina = 0
+    while True:
+        filas, total = pagina_de_pedidos(conn, usuario, grupo, estados, pagina, lote)
         ids = [fila["id"] for fila in filas]
         detalles, pagos, devoluciones = repositorio.movimientos_de_pagina(conn, usuario, ids)
-        items = []
         for fila in filas:
-            id_pedido = fila["id"]
-            items.append(presentar_pedido(fila, detalles.get(id_pedido, []), pagos.get(id_pedido, []),
-                                          devoluciones.get(id_pedido, [])))
+            pedido_id = fila["id"]
+            try:
+                pedido = presentar_pedido(fila, detalles.get(pedido_id, []), pagos.get(pedido_id, []),
+                                          devoluciones.get(pedido_id, []))
+            except (ErrorAPI, KeyError, ValueError, TypeError, ArithmeticError):
+                logging.getLogger(__name__).warning("Datos de pedido incompatibles con el historial: %s", pedido_id)
+                continue
+            yield pedido
+        pagina += 1
+        if pagina * lote >= total:
+            break
+
+
+def pedidos(usuario, grupo, estado, page, size):
+    inicio = page * size
+    total = 0
+    items = []
+    with lectura_consistente() as conn:
+        for pedido in pedidos_visibles(conn, usuario, grupo, estado or []):
+            if inicio <= total < inicio + size:
+                items.append(pedido)
+            total += 1
     return {"items": items, "meta": {"page": page, "size": size, "totalItems": total,
                                      "totalPages": (total + size - 1) // size}}

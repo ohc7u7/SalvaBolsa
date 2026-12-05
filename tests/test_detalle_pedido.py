@@ -134,8 +134,20 @@ def test_errores_sin_cargar_movimientos(lectura, firmar, caso, estado, codigo):
     assert len(lectura["consultas"]) == (1 if caso in {"ajeno", "inexistente"} else 0)
 
 
-CASOS_PENDIENTES = ["sin_bolsas_activas", "reserva_liberada", "ventanas_distintas",
-                    "cobro_duplicado", "devolucion_sin_intentos"]
+@pytest.mark.parametrize("estado", ["ANULADO", "CANCELADO_REEMBOLSO"])
+@pytest.mark.parametrize("segundos,esperado", [(-1, "DISPONIBLE"), (0, "EXPIRADA"), (1, "EXPIRADA")])
+def test_reserva_vencida_en_lista_y_detalle(lectura, firmar, estado, segundos, esperado):
+    lectura["fila"]["estado"] = estado
+    detalle = lectura["detalles"][0]
+    detalle.update(reserva_estado="VENCIDA", cerrada_at=detalle["fin_at"] + timedelta(seconds=segundos))
+    if estado == "CANCELADO_REEMBOLSO":
+        lectura["devoluciones"] = [lectura["reembolso"]]
+    respuesta = comparar(lectura, firmar)
+    assert respuesta.status_code == 200
+    assert respuesta.json()["items"][0]["estadoBolsa"] == esperado
+
+
+CASOS_PENDIENTES = ["sin_bolsas_activas", "reserva_liberada", "ventanas_distintas"]
 
 
 def preparar_caso(lectura, caso):
@@ -192,3 +204,18 @@ def test_postgres_detalle_igual_a_lista(pedidos, firmar, estado):
 def test_operation_id():
     operacion = app.openapi()["paths"][URL + "/{pedidoId}"]["get"]
     assert operacion["operationId"] == "obtenerPedidoVecino"
+
+
+@pytest.mark.parametrize("caso,motivo,intentos", [
+    ("cobro_duplicado", "COBRO_DUPLICADO_100", 1),
+    ("devolucion_sin_intentos", "PAGO_TARDIO_100", 0),
+])
+def test_reembolso_en_lista_y_detalle(lectura, firmar, caso, motivo, intentos):
+    preparar_caso(lectura, caso)
+    respuesta = comparar(lectura, firmar)
+    assert respuesta.status_code == 200
+    devolucion = respuesta.json()["reembolsos"][0]
+    assert (devolucion["motivo"], devolucion["intentos"]) == (motivo, intentos)
+    if not intentos:
+        assert devolucion["estado"] == "SOLICITADO"
+        assert "completadoEn" not in devolucion

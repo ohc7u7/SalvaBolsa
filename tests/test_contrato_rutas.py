@@ -11,29 +11,6 @@ from app.main import app
 
 CONTRATO = yaml.safe_load((Path(__file__).resolve().parents[1] / 'docs/openapi.yaml').read_text(encoding='utf-8'))
 METODOS = {'get', 'post', 'put', 'patch', 'delete', 'head', 'options'}
-# El módulo de detalle público existe, pero main no publica esa operación.
-PENDIENTES = {
-    ('get', '/publicaciones/{publicacionId}'): 'Detalle público no incluido en main',
-}
-
-
-# Valores publicados y contractuales exactos: retirar o actualizar la excepción
-# requiere revisar cualquier cambio, incluso cuando se resuelva la diferencia.
-DIFERENCIAS_PARAMETROS = {
-    ('get', '/vecinos/me/pedidos'): {
-        'motivo': 'pendiente: Orlando, metadatos de paginación',
-        'parametros': {
-            ('query', 'page'): (
-                (False, 'form', True, dict(type='integer', minimum=0, maximum=2147483647, default=0)),
-                (False, 'form', True, dict(type='integer', format='int32', minimum=0, default=0))),
-            ('query', 'size'): (
-                (False, 'form', True, dict(type='integer', minimum=1, maximum=100, default=20)),
-                (False, 'form', True, dict(type='integer', format='int32', minimum=1, maximum=100, default=20))),
-        },
-    },
-}
-
-
 def resolver(nodo, documento=CONTRATO):
     while '$ref' in nodo:
         referencia = nodo['$ref']
@@ -53,9 +30,7 @@ def operaciones(documento, prefijo=''):
 def test_inventario_explicito():
     publicadas = operaciones(app.openapi(), '/api/v1')
     previstas = operaciones(CONTRATO)
-    assert set(publicadas) <= set(previstas)
-    assert set(previstas) - set(publicadas) == set(PENDIENTES)
-    assert all(PENDIENTES.values())
+    assert set(publicadas) == set(previstas)
 
 
 def parametros(documento, path, metodo):
@@ -98,9 +73,7 @@ def test_operacion_publicada(metodo, path):
     esperados = parametros(CONTRATO, path, metodo)
     diferencias = {k: (reales.get(k), esperados.get(k)) for k in reales.keys() | esperados.keys()
                    if reales.get(k) != esperados.get(k)}
-    conocida = DIFERENCIAS_PARAMETROS.get((metodo, path))
-    assert diferencias == (conocida['parametros'] if conocida else {}), (
-        conocida['motivo'] if conocida else 'Diferencia no prevista', diferencias)
+    assert not diferencias, diferencias
 
 
 

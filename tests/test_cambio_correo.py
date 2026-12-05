@@ -272,13 +272,17 @@ def test_login_perfil_y_sesiones(cuentas):
     def login(email):
         return cliente.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})
     destino = "nuevo@example.com"
-    envio = solicitar(cuenta, destino.upper())
+    enviados = cuentas[1]
     assert leer(cuenta)["fallos_login"] == 3
     sesion = login(cuenta["email"])
     assert sesion.status_code == 200 and login(destino).status_code == 401
     headers = {"Authorization": "Bearer " + sesion.json()["accessToken"]}
+    cambio = cliente.patch("/api/v1/vecinos/me", headers=headers, json={"email": destino.upper()})
+    assert cambio.status_code == 200, cambio.text
+    assert cambio.json()["email"] == cuenta["email"]
+    assert enviados[-1][0] == destino
     assert cliente.get("/api/v1/vecinos/me", headers=headers).json()["emailPendienteVerificacion"] == destino
-    assert confirmar(envio.token).status_code == 200
+    assert confirmar(enviados[-1][1]).status_code == 200
     perfil = cliente.get("/api/v1/vecinos/me", headers=headers)
     assert perfil.status_code == 200 and perfil.json()["email"] == destino
     assert "emailPendienteVerificacion" not in perfil.json()

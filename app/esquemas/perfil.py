@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
-from .texto import sin_caracter_nulo
+from .texto import nombre_con_contenido, sin_caracter_nulo
 
 
 class PreferenciasVecino(BaseModel):
@@ -30,12 +30,7 @@ class CambiosPerfil(BaseModel):
     barrio: Annotated[str, Field(max_length=80)] | None = None
     preferencias: PreferenciasVecino | None = None
 
-    @field_validator("nombre")
-    @classmethod
-    def nombre_con_contenido(cls, nombre):
-        if nombre is not None and not nombre.strip():
-            raise ValueError("Escribe un nombre.")
-        return nombre
+    validar_nombre = field_validator("nombre")(nombre_con_contenido)
 
     @model_validator(mode="after")
     def validar_campos_enviados(self):

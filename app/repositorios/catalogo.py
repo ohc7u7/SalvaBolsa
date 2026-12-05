@@ -49,3 +49,40 @@ def publicacion(conn, publicacion_id):
                    inicio_at, fin_at
               FROM salvabolsa.publicaciones WHERE id=%s
         """, (publicacion_id,)).fetchone()
+
+
+def detalle_publico(conn, publicacion_id):
+    return conn.execute("""
+        SELECT p.id, p.nombre, p.contenido_posible, p.alergenos, p.precio_clp, p.valor_minimo_clp,
+               p.inicio_at, p.fin_at, p.limite_retiro_at, p.cierre_at, cat.nombre AS categoria,
+               c.id AS comercio_id, c.nombre AS comercio_nombre, c.direccion, c.comuna, c.latitud, c.longitud,
+               (SELECT count(*) FROM salvabolsa.bolsas b
+                 WHERE b.publicacion_id=p.id AND b.estado='DISPONIBLE') AS disponibles
+          FROM salvabolsa.publicaciones p
+          JOIN salvabolsa.categorias cat ON cat.id=p.categoria_id
+          JOIN salvabolsa.comercios c ON c.id=p.comercio_id
+          JOIN salvabolsa.usuarios u ON u.id=c.usuario_id
+         WHERE p.id=%s AND u.estado IN ('ACTIVA','BLOQUEADA')
+    """, (publicacion_id,)).fetchone()
+
+
+def comuna_vecino(conn, vecino_id):
+    return conn.execute("SELECT comuna FROM salvabolsa.vecinos WHERE id=%s", (vecino_id,)).fetchone()
+
+
+def publicaciones_cercanas(conn, ahora):
+    return conn.execute("""
+        SELECT p.id, p.nombre, p.precio_clp, p.valor_minimo_clp,
+               p.inicio_at, p.fin_at, p.limite_retiro_at, p.cierre_at,
+               c.id AS comercio_id, c.nombre AS comercio_nombre, c.direccion,
+               c.comuna, c.latitud, c.longitud, cat.nombre AS categoria,
+               stock.disponibles
+          FROM salvabolsa.publicaciones p
+          JOIN salvabolsa.comercios c ON c.id=p.comercio_id
+          JOIN salvabolsa.usuarios u ON u.id=c.usuario_id
+          JOIN salvabolsa.categorias cat ON cat.id=p.categoria_id
+          JOIN (SELECT publicacion_id, count(*) AS disponibles
+                  FROM salvabolsa.bolsas WHERE estado='DISPONIBLE'
+                 GROUP BY publicacion_id) stock ON stock.publicacion_id=p.id
+         WHERE p.fin_at > %s AND u.estado IN ('ACTIVA', 'BLOQUEADA')
+    """, (ahora,)).fetchall()

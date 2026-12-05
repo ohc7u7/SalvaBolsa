@@ -1,6 +1,7 @@
 from math import asin, cos, radians, sin, sqrt
 
 from app.nucleo.errores import ErrorAPI
+from app.repositorios.catalogo import comuna_vecino
 
 
 # Valores provisionales; el equipo debe confirmarlos
@@ -51,8 +52,7 @@ def origen_busqueda(conn, claims, lat, lng, comuna, exigir=True, validar_zona=Tr
                            ])
         return float(lat), float(lng), "GPS_DISPOSITIVO"
     if claims is not None and claims["rol"] == "VECINO":
-        perfil = conn.execute("SELECT comuna FROM salvabolsa.vecinos WHERE id=%s",
-                              (claims["sub"],)).fetchone()
+        perfil = comuna_vecino(conn, claims["sub"])
         if perfil and perfil["comuna"]:
             return (*COMUNAS[comuna_api(perfil["comuna"])]["centro"], "COMUNA_PERFIL")
     if comuna is not None:

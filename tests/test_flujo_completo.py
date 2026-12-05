@@ -78,12 +78,6 @@ class Flujo:
         assert len(coincidencias) == 1 and coincidencias[0]['estado'] == estado
         return detalle
 
-    def historial_pendiente(self, pedido, headers):
-        # Ambos endpoints comparten la representación pendiente de vista_pedido.
-        self.http('get', '/vecinos/me/pedidos/' + pedido['pedidoId'], 500, headers,
-                  contrato='/vecinos/me/pedidos/{pedidoId}')
-        self.http('get', '/vecinos/me/pedidos', 500, headers)
-
     def pagar(self, pedido, headers):
         pago = self.http('post', '/vecinos/me/pedidos/' + pedido['pedidoId'] + '/pago', 201,
                          idem(headers), contrato='/vecinos/me/pedidos/{pedidoId}/pago', json=PAGO)
@@ -187,7 +181,8 @@ def test_flujo_http(flujo, final):
     if final == 'retencion_vencida':
         f.tiempo += timedelta(minutes=10)
         f.proceso('retenciones/liberar')
-        f.historial_pendiente(pedido, vecino)
+        detalle = f.historial(pedido, vecino, 'ANULADA')
+        assert detalle['items'][0]['estadoBolsa'] == 'DISPONIBLE'
         comprobar_estados(f.pg, pedido, ('ANULADO', 'VENCIDA', 'DISPONIBLE'))
         listado = f.http('get', '/publicaciones/cercanas', headers=vecino, params={'comuna': 'TEMUCO'})
         assert next(p for p in listado['items'] if p['publicacionId'] == publicacion)['bolsasDisponibles'] == 2
@@ -222,7 +217,9 @@ def test_flujo_http(flujo, final):
             assert cierre['totalCompensado'] == 2093 and cierre['totalReembolsado'] == 897
             assert f.proceso('cierre/liquidar-no-retiro')['liquidaciones'] == []
             vecino = f.login(cuenta)
-            f.historial_pendiente(pedido, vecino)
+            pendiente = f.historial(pedido, vecino, 'EXPIRADA_NO_SHOW')['reembolsos'][0]
+            assert (pendiente['estado'], pendiente['intentos']) == ('SOLICITADO', 0)
+            assert 'completadoEn' not in pendiente
             # Repetir el evento aprobado activa el envío pendiente en el webhook,
             # sin invocar servicios ni fabricar referencias de la pasarela.
             f.evento(evento)
@@ -260,7 +257,12 @@ def detalle_pendiente(flujo, request):
         f.tiempo = AHORA.replace(hour=21)
         f.proceso('cierre/liquidar-no-retiro')
         vecino = f.login(cuenta)
-        assert filas(f.pg, 'SELECT intentos FROM salvabolsa.reembolsos') == [{'intentos': 0}]
+        assert filas(f.pg, """
+            SELECT count(i.id) AS intentos FROM salvabolsa.reembolsos r
+            LEFT JOIN salvabolsa.operaciones_pasarela o ON o.reembolso_id=r.id
+            LEFT JOIN salvabolsa.intentos_pasarela i ON i.operacion_id=o.id
+            GROUP BY r.id
+        """) == [{'intentos': 0}]
         comprobar_estados(f.pg, pedido, ('NO_RETIRADO', 'NO_RETIRADA', 'EXPIRADA'))
     else:
         f.tiempo += timedelta(minutes=10)
@@ -270,7 +272,6 @@ def detalle_pendiente(flujo, request):
     return f.cliente.get('/api/v1/vecinos/me/pedidos/' + pedido['pedidoId'], headers=vecino)
 
 
-@pytest.mark.xfail(strict=True, reason="pendiente: ajuste de vista_pedido")
 def test_detalle_pendiente_responde_200(detalle_pendiente):
     assert detalle_pendiente.status_code == 200
 
@@ -298,7 +299,7 @@ def test_inventario_accesos_identificadores():
     from app.main import app
     # Los retiros usan su escenario de cuenta cifrada y prueban acceso ajeno con 404.
     assert {(m, p) for m, p in operaciones(app.openapi(), '/api/v1') if '{' in p} == {
-        (m, p) for m, p, _, _ in ACCESOS} | ACCESOS_RETIROS_FONDOS
+        (m, p) for m, p, _, _ in ACCESOS} | ACCESOS_RETIROS_FONDOS | {('get', '/publicaciones/{publicacionId}')}
 
 
 @pytest.mark.parametrize('metodo,path,cuerpo,rol', ACCESOS)
@@ -333,3 +334,39 @@ def test_accesos_cruzados(flujo, metodo, path, cuerpo, rol):
     ]:
         f.http(metodo, path.format(**identificadores), esperado, idem(headers), contrato=path, json=cuerpo)
     f.contrato()
+
+
+def test_detalle_publico_de_la_bolsa(flujo):
+    _, comercio = flujo.comercio()
+    _, vecino = flujo.vecino()
+    _, publicacion = flujo.publicar(comercio, cantidad=1)
+    contrato = '/publicaciones/{publicacionId}'
+    ruta = '/publicaciones/' + publicacion
+
+    def consultar(**kwargs):
+        return flujo.http('get', ruta, contrato=contrato, **kwargs)
+
+    oferta = consultar()
+    assert 'distanciaMetros' not in oferta
+    assert oferta['agregable'] and oferta['bolsasDisponibles'] == 1
+    assert (oferta['ahorroMinimo'], oferta['descuentoPorcentaje']) == (6510, 69)
+    assert oferta['alergenos'] == PLANTILLA['alergenos']
+    assert oferta['descripcionContenido'] == PLANTILLA['descripcionContenido']
+    assert '30 %' in oferta['avisos']['reglaNoRetiro']
+    assert '70 %' in oferta['avisos']['reglaNoRetiro']
+    ubicacion = oferta['comercio']['ubicacion']
+    assert consultar(headers=vecino, params=ubicacion)['distanciaMetros'] == 0
+    assert consultar(headers=vecino)['distanciaMetros'] == consultar(params={'comuna': VECINO['comuna']})['distanciaMetros']
+    assert consultar(estado=400, params={'lat': ubicacion['lat']})['code'] == 'VALIDACION_ESQUEMA'
+    assert consultar(estado=401, headers={'Authorization': 'Bearer invalido'})['code'] == 'CREDENCIALES_INVALIDAS'
+    for identificador, estado in [('incorrecto', 400), (str(uuid4()), 404)]:
+        flujo.http('get', '/publicaciones/' + identificador, estado, contrato=contrato)
+
+    flujo.agregar(publicacion, vecino)
+    agotada = consultar()
+    assert agotada['bolsasDisponibles'] == 0 and not agotada['agregable']
+    _, otra = flujo.publicar(comercio)
+    flujo.tiempo = AHORA.replace(hour=20)
+    vencida = flujo.http('get', '/publicaciones/' + otra, contrato=contrato)
+    assert vencida['bolsasDisponibles'] == 0 and not vencida['agregable']
+    flujo.contrato()

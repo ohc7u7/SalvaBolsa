@@ -6,7 +6,6 @@ __pycache__/
 
 # Material local de desarrollo
 /contracts/
-/respaldos-locales/
 *.dump
 *.pem
 *.key

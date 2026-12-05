@@ -54,15 +54,3 @@ def activar_canal(conn, usuario, canal):
         INSERT INTO salvabolsa.preferencias_canal(usuario_id,canal,habilitado) VALUES (%s,%s,true)
         ON CONFLICT (usuario_id,canal) DO UPDATE SET habilitado=true
     """, (usuario, canal))
-
-
-def cuenta_por_correo(conn, correo):
-    return conn.execute("SELECT id FROM salvabolsa.usuarios WHERE email=%s", (correo,)).fetchone()
-
-
-def correo_pendiente(conn, usuario):
-    return conn.execute("""
-        SELECT email_destino FROM salvabolsa.tokens_cuenta
-        WHERE usuario_id=%s AND proposito='CAMBIAR_EMAIL' AND consumido_at IS NULL AND expira_at > now()
-        ORDER BY creado_at DESC, id LIMIT 1
-    """, (usuario,)).fetchone()

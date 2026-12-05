@@ -19,11 +19,17 @@ def metricas(usuario: UUID = Depends(vecino_actual)):
     return compras_pagos.metricas(usuario)
 
 
+def pagina_int32(esquema):
+    # El contrato expresa el límite superior mediante el formato int32.
+    esquema.pop("maximum", None)
+    esquema["format"] = "int32"
+
+
 @router.get("/pedidos", operation_id="listarMisRescates")
 def pedidos(usuario: UUID = Depends(vecino_actual), grupo: Literal["TODOS", "ACTIVOS", "HISTORIAL"] = "TODOS",
             estado: Annotated[list[Estado] | None, Query()] = None,
-            page: Annotated[int, Query(ge=0, le=2147483647)] = 0,
-            size: Annotated[int, Query(ge=1, le=100)] = 20):
+            page: Annotated[int, Query(ge=0, le=2147483647, json_schema_extra=pagina_int32)] = 0,
+            size: Annotated[int, Query(ge=1, le=100, json_schema_extra={"format": "int32"})] = 20):
     return compras_pagos.pedidos(usuario, grupo, estado, page, size)
 
 

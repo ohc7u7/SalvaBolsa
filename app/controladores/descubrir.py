@@ -1,12 +1,14 @@
 from typing import Annotated, Literal
 
+from uuid import UUID
+
 import psycopg
 from fastapi import APIRouter, Depends, Query
 from psycopg.rows import dict_row
 
 from ..esquemas.plantillas import Categoria
 from ..nucleo.sesion import sesion_opcional
-from ..servicios import descubrir
+from ..servicios import descubrir, detalle_publicacion
 
 router = APIRouter(tags=["Bolsas"])
 
@@ -23,3 +25,11 @@ def cercanas(claims=Depends(sesion_opcional),
              size: Annotated[int, Query(ge=1, le=100, json_schema_extra={"format": "int32"})] = 20):
     with psycopg.connect(row_factory=dict_row) as conn:
         return descubrir.cercanas(conn, claims, lat, lng, comuna, radioMetros, categorias, q, page, size)
+
+
+@router.get("/publicaciones/{publicacionId}", operation_id="obtenerDetallePublicacion")
+def detalle(publicacionId: UUID, claims=Depends(sesion_opcional),
+            lat: Annotated[float | None, Query(json_schema_extra={"format": "double"})] = None,
+            lng: Annotated[float | None, Query(json_schema_extra={"format": "double"})] = None,
+            comuna: Literal["TEMUCO", "PADRE_LAS_CASAS"] | None = None):
+    return detalle_publicacion.obtener(publicacionId, claims, lat, lng, comuna)

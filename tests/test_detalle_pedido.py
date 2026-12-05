@@ -175,7 +175,6 @@ def test_casos_raros_conservan_comportamiento_de_lista(lectura, firmar, caso):
     comparar(lectura, firmar)
 
 
-@pytest.mark.xfail(strict=True, reason="pendiente: ajuste de vista_pedido")
 @pytest.mark.parametrize("caso", CASOS_PENDIENTES)
 def test_casos_pendientes_de_presentacion(lectura, firmar, caso):
     preparar_caso(lectura, caso)

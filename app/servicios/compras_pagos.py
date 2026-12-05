@@ -36,11 +36,11 @@ def sin_representacion():
 def item_pedido(d, estado):
     estados = {"RETENIDA": "RESERVADA", "ADJUDICADA": "RESERVADA", "RETIRADA": "RETIRADA",
                "NO_RETIRADA": "EXPIRADA"}
-    if d["reserva_estado"] == "LIBERADA" and estado in {"ANULADA", "CANCELADA_REEMBOLSADA"}:
+    if d["reserva_estado"] in {"LIBERADA", "VENCIDA"} and estado in {"ANULADA", "CANCELADA_REEMBOLSADA"}:
         liberada_at = d["cerrada_at"] or d["quitado_at"]
         if liberada_at is None:
             raise sin_representacion()
-        estados["LIBERADA"] = "EXPIRADA" if liberada_at >= d["fin_at"] else "DISPONIBLE"
+        estados[d["reserva_estado"]] = "EXPIRADA" if liberada_at >= d["fin_at"] else "DISPONIBLE"
     if d["reserva_estado"] not in estados:
         raise sin_representacion()
     item = dict(itemId=d["id"], bolsaId=d["bolsa_id"], publicacionId=d["publicacion_id"],

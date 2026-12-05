@@ -43,6 +43,18 @@ def test_forma(cambio, sin_base):
     assert (res.status_code, res.json()["code"]) == (400, "VALIDACION_ESQUEMA")
 
 
+@pytest.mark.parametrize("campo,valor", [("nombre", "Ana\x00"), ("barrio", "Sur\x00"), ("nombre", "   ")])
+def test_rechaza_texto_invalido_en_registro(campo, valor, monkeypatch):
+    monkeypatch.setattr(correo, "enviar", MagicMock())
+    cliente = TestClient(app, raise_server_exceptions=False)
+    datos = DATOS | {"email": f"{uuid4()}@example.com", campo: valor}
+    res = cliente.post(BASE + "registro/vecino", json=datos)
+    assert res.status_code == 400
+    assert res.json()["code"] == "VALIDACION_ESQUEMA"
+    assert res.json()["details"][0]["campo"] == campo
+    correo.enviar.assert_not_called()
+
+
 @pytest.mark.parametrize("campo", list(DATOS))
 def test_campos_obligatorios(campo, sin_base):
     assert post("registro/vecino", {k: v for k, v in DATOS.items() if k != campo}).status_code == 400

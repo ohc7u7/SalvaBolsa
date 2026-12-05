@@ -5,6 +5,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
+from .texto import nombre_con_contenido, sin_caracter_nulo
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(repr=False)
@@ -40,6 +43,9 @@ class EmailRequest(BaseModel):
 
 
 class RegistroVecinoRequest(EmailRequest):
+    validar_texto = field_validator("nombre", "barrio", mode="before")(sin_caracter_nulo)
+    validar_nombre = field_validator("nombre")(nombre_con_contenido)
+
     nombre: str = Field(min_length=2, max_length=80)
     telefono: str = Field(pattern=r"^\+569[0-9]{8}$")
     password: str = Field(repr=False)

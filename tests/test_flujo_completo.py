@@ -187,7 +187,8 @@ def test_flujo_http(flujo, final):
     if final == 'retencion_vencida':
         f.tiempo += timedelta(minutes=10)
         f.proceso('retenciones/liberar')
-        f.historial_pendiente(pedido, vecino)
+        detalle = f.historial(pedido, vecino, 'ANULADA')
+        assert detalle['items'][0]['estadoBolsa'] == 'DISPONIBLE'
         comprobar_estados(f.pg, pedido, ('ANULADO', 'VENCIDA', 'DISPONIBLE'))
         listado = f.http('get', '/publicaciones/cercanas', headers=vecino, params={'comuna': 'TEMUCO'})
         assert next(p for p in listado['items'] if p['publicacionId'] == publicacion)['bolsasDisponibles'] == 2
@@ -248,7 +249,8 @@ def test_flujo_http(flujo, final):
     f.contrato()
 
 
-@pytest.fixture(params=['no_retiro', 'retencion_vencida'])
+@pytest.fixture(params=[pytest.param('no_retiro', marks=pytest.mark.xfail(
+    strict=True, reason='El contrato exige al menos un intento de reembolso')), 'retencion_vencida'])
 def detalle_pendiente(flujo, request):
     f = flujo
     cuenta, vecino = f.vecino()
@@ -270,7 +272,6 @@ def detalle_pendiente(flujo, request):
     return f.cliente.get('/api/v1/vecinos/me/pedidos/' + pedido['pedidoId'], headers=vecino)
 
 
-@pytest.mark.xfail(strict=True, reason="pendiente: ajuste de vista_pedido")
 def test_detalle_pendiente_responde_200(detalle_pendiente):
     assert detalle_pendiente.status_code == 200
 

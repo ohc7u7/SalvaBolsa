@@ -16,7 +16,9 @@ SIN_ALERGENOS_DECLARADOS solo puede aparecer como único elemento.
 Esta implementación espera filas en ese formato; antes de importar registros
 históricos en texto libre, el equipo debe acordar su conversión.
 
-Aplicar el esquema base y la migración 001 antes de iniciar la API.
+Para levantar el backend completo, aplica el esquema base y las migraciones 001 a 003.
+La [guía para Flutter web](web-local.md) muestra cómo iniciar sesión con un comercio
+y consultar su catálogo en `GET /api/v1/comercios/me/plantillas`.
 Las variables PGHOST, PGPORT, PGDATABASE, PGUSER y PGPASSFILE de entorno.ps1
 configuran psycopg. El valor de referencia se almacena en pesos enteros.
 
@@ -32,7 +34,7 @@ la renovación rota el refresh token y el cierre revoca la sesión.
 
 ## Pruebas de integración
 
-Preparar una base exclusiva de pruebas con el esquema inicial y la migración 001.
+Preparar una base exclusiva de pruebas con el esquema inicial y las migraciones 001 a 003.
 Configurar el host, el puerto, el rol y el archivo de contraseñas siguiendo la
 [guía de instalación](instalacion.md). Si se usa el entorno portátil, cargar
 `entorno.ps1` antes de seleccionar la base de pruebas.
@@ -46,4 +48,4 @@ Desde la raíz del backend, con una base de pruebas llamada `salvabolsa_pruebas`
     .\.venv\Scripts\python.exe -m pytest -q
 
 La prueba firma credenciales temporales y ejecuta las rutas FastAPI sobre esa
-base. La integración con el emisor real y los clientes Vue y Flutter se prueba por separado.
+base. La integración con el emisor real y el cliente Flutter se prueba por separado.

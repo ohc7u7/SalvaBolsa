@@ -1370,6 +1370,8 @@ paths:
         - name: comuna
           in: query
           required: false
+          description: Comuna elegida como origen de la distancia aproximada cuando no hay coordenadas ni comuna del perfil del vecino.
+          example: PADRE_LAS_CASAS
           schema:
             $ref: '#/components/schemas/Comuna'
       responses:

@@ -42,7 +42,8 @@ def simulado(monkeypatch, claves, firmar):
         limite_retiro_at=AHORA.replace(hour=20, minute=30), cierre_at=AHORA.replace(hour=21))
     credencial = dict(id=uuid4(), pedido_id=pid, comercio_id=cid, jti=uuid4(), clave_version=claves[2],
         emitida_at=AHORA, expira_at=AHORA+timedelta(hours=3), invalidada_at=None)
-    validacion = dict(id=vid, comercio_id=cid, pedido_id=pid, resultado='VALIDA', creada_at=AHORA.replace(hour=19))
+    validacion = dict(id=vid, comercio_id=cid, pedido_id=pid, credencial_id=credencial['id'],
+                      resultado='VALIDA', creada_at=AHORA.replace(hour=19))
     local = dict(usuario_id=uuid4(), validacion_bloqueada_hasta=None)
     item = dict(id=uuid4(), bolsa_id=uuid4(), publicacion_id=uuid4(), nombre='Bolsa', categoria='Abarrotes',
         precio_clp=2990, valor_minimo_clp=9000, fin_at=AHORA.replace(hour=20, minute=15))
@@ -423,6 +424,38 @@ def test_pg_vencida_rotada(entrega,monkeypatch,rotada,metodo):
                          (e['tiempo'][0],e['pid']))
     res=e['verificar'](metodo)
     assert res.status_code==409 and res.json()['code']=='CREDENCIAL_VENCIDA'
+
+
+@pytest.mark.parametrize('metodo', ['QR', 'CODIGO_RESPALDO'])
+@pytest.mark.parametrize('rotada', [False, True], ids=['vence', 'rota'])
+def test_pg_confirmar_requiere_credencial_vigente(entrega, monkeypatch, metodo, rotada):
+    e = entrega
+    pg, pid = e['pg'], e['pid']
+    vence = e['tiempo'][0] + timedelta(minutes=1)
+    if not rotada:
+        with pg['conectar']() as conn:
+            conn.execute('UPDATE salvabolsa.credenciales_retiro SET expira_at=%s WHERE pedido_id=%s',
+                         (vence, pid))
+
+    verificacion = e['verificar'](metodo)
+    assert verificacion.status_code == 200
+    vid = UUID(verificacion.json()['validacionId'])
+    e['tiempo'][0] = vence
+    if rotada:
+        with pg['conectar']() as conn:
+            retiros.carrito.vecino_existente(conn, pg['vecino'], bloquear=True)
+            pedido = conn.execute('SELECT * FROM salvabolsa.pedidos WHERE id=%s FOR UPDATE',
+                                  (pid,)).fetchone()
+            credenciales.invalidar(conn, pid, vence)
+            monkeypatch.setattr(credenciales.secrets, 'randbelow', lambda n: 8)
+            credenciales.emitir(conn, pedido, vence)
+
+    res = e['confirmar'](vid)
+    assert res.status_code == 409
+    assert res.json()['code'] == 'CREDENCIAL_VENCIDA'
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos WHERE id=%s', (pid,))[0]['estado'] == 'CONFIRMADO'
+    assert filas(pg, 'SELECT resultado FROM salvabolsa.validaciones_retiro WHERE id=%s', (vid,))[0]['resultado'] == 'VALIDA'
+    assert not filas(pg, 'SELECT id FROM salvabolsa.liquidaciones WHERE pedido_id=%s', (pid,))
 
 
 def test_pg_otro_comercio_y_ajeno(entrega,firmar):

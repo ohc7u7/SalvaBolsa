@@ -29,6 +29,11 @@ def comprobar_estado(pedido):
         raise ErrorAPI(409, 'TRANSICION_NO_PERMITIDA', 'El pedido no admite una entrega.')
 
 
+def comprobar_vigencia_credencial(credencial, instante):
+    if credencial is None or credencial['invalidada_at'] is not None or instante >= credencial['expira_at']:
+        raise ErrorAPI(409, 'CREDENCIAL_VENCIDA', 'La credencial ha vencido.')
+
+
 def comprobar_horario(pedido, instante):
     segundo = int(instante.timestamp())
     if segundo < int(pedido['inicio_retiro_at'].timestamp()):
@@ -93,8 +98,7 @@ def _verificar(conn, comercio, datos):
         credencial = conn.execute('SELECT * FROM salvabolsa.credenciales_retiro WHERE id=%s',
                                    (credencial['id'],)).fetchone()
         comprobar_estado(pedido)
-        if credencial['invalidada_at'] is not None or instante >= credencial['expira_at']:
-            raise ErrorAPI(409, 'CREDENCIAL_VENCIDA', 'La credencial ha vencido.')
+        comprobar_vigencia_credencial(credencial, instante)
         comprobar_horario(pedido, instante)
     except ErrorAPI as exc:
         if exc.estado >= 500:
@@ -171,6 +175,11 @@ def entregar(conn, comercio, validacion_id):
         raise ErrorAPI(409, 'VALIDACION_EXPIRADA', 'La verificación expiró; vuelve a escanear la credencial.')
     comprobar_estado(pedido)
     comprobar_horario(pedido, instante)
+    # La emisión y la invalidación usan el mismo bloqueo del pedido.
+    credencial = conn.execute("""SELECT expira_at, invalidada_at FROM salvabolsa.credenciales_retiro
+        WHERE id=%s AND pedido_id=%s AND comercio_id=%s""",
+        (validacion['credencial_id'], pedido['id'], comercio)).fetchone()
+    comprobar_vigencia_credencial(credencial, instante)
     estados.retirar_pedido(conn, pedido, instante)
     credenciales.invalidar(conn, pedido['id'], instante, actor_tipo='COMERCIO')
     conn.execute("""UPDATE salvabolsa.validaciones_retiro SET resultado='CONFIRMADA', confirmada_at=%s

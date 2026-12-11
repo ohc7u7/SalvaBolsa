@@ -56,6 +56,12 @@ se reciben por correo. No registrar tokens, códigos ni contraseñas.
 ```
 
 API: `http://127.0.0.1:8000/api/v1`; documentación interactiva: `/docs`.
+
+El detalle público de una bolsa (`GET /api/v1/publicaciones/{publicacionId}`)
+acepta `?comuna=TEMUCO` o `?comuna=PADRE_LAS_CASAS` como origen de la distancia
+aproximada. El backend da prioridad a `lat` y `lng`, luego a la comuna del
+perfil de un vecino autenticado y después a `comuna`. Sin origen, el detalle
+se devuelve sin `distanciaMetros`. El contrato está en [OpenAPI](docs/openapi.yaml).
 Contrato versionado: `docs/openapi.yaml`; esquema publicado: `/openapi.json`.
 El login es `POST /api/v1/auth/login`. El planificador procesa retenciones,
 expiración de bolsas, cierre y reembolsos cada 10 segundos; un bloqueo asesor

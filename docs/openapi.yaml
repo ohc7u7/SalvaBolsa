@@ -2178,7 +2178,8 @@ paths:
       description: |
         **RF-13 pasos 5-6 / RF-30 / RNF-22.** Registra la entrega con la hora del servidor, re-verificando que siga
         dentro del límite de retiro (criterio: ventana 19:00–20:15 y cierre 21:00 → 20:30:00 se acepta, 20:30:01 se
-        rechaza). Pedido → `RETIRADA`, bolsas → `RETIRADA`, **100 % del monto** → saldo `DISPONIBLE` del comercio,
+        rechaza) y que la credencial verificada siga vigente. Si venció o fue reemplazada, responde
+        `409 CREDENCIAL_VENCIDA`. Pedido → `RETIRADA`, bolsas → `RETIRADA`, **100 % del monto** → saldo `DISPONIBLE` del comercio,
         credencial y código de respaldo invalidados (uso único).
         Concurrencia: dos confirmaciones simultáneas del mismo pedido liberan los fondos una sola vez; frente al corte
         de cierre gana la operación registrada primero. Requiere `X-Idempotency-Key`.
@@ -2203,7 +2204,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Conflicto de concurrencia, plazo vencido o validación expirada.
+          description: Conflicto de concurrencia, plazo vencido, validación expirada o credencial sin vigencia.
           content:
             application/json:
               schema:
@@ -2236,6 +2237,13 @@ paths:
                     message: La verificación expiró; vuelve a escanear la credencial
                     details: []
                     timestamp: '2026-10-09T19:45:00-03:00'
+                credencialVencida:
+                  summary: La credencial venció o fue reemplazada después de verificarla
+                  value:
+                    code: CREDENCIAL_VENCIDA
+                    message: La credencial ha vencido.
+                    details: []
+                    timestamp: '2026-10-09T19:44:00-03:00'
                 noShowLiquidado:
                   summary: El corte de cierre se registró primero
                   value:

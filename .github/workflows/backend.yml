@@ -1,0 +1,68 @@
+name: Backend
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas con PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: salvabolsa_test
+          POSTGRES_USER: salvabolsa_ci
+          POSTGRES_PASSWORD: salvabolsa_ci
+          TZ: America/Santiago
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U salvabolsa_ci -d salvabolsa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGDATABASE: salvabolsa_test
+      PGUSER: salvabolsa_ci
+      PGPASSWORD: salvabolsa_ci
+      PGTZ: America/Santiago
+      SALVA_TEST_POSTGRES: '1'
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements.txt
+
+      - name: Preparar la base y aplicar migraciones
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: >-
+          psql --set ON_ERROR_STOP=1
+          --file=db/SalvaBolsa_PostgreSQL.sql
+          --file=migrations/001_fechas_plantillas.sql
+          --file=migrations/002_idempotencia.sql
+          --file=migrations/003_numero_pedido.sql
+
+      - name: Ejecutar la suite del backend
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: python -m pytest -q -ra
